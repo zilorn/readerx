@@ -2,12 +2,17 @@
  * 全局听书会话。
  *
  * 播放器不再随阅读页卸载而销毁：离开阅读页后继续按书库里的显示副本往后读，
- * 阅读页重新打开同一本时再接上跟读、分页和高亮。其它页面用底部控制条操作。
- * 同一时间只读一本书；在另一本里点「听书」会先停掉当前这本。
+ * 阅读页重新打开同一本时再接上跟读、分页和高亮。其它页面用听书悬浮窗操作
+ * （可折叠成小浮球、可关闭）。同一时间只读一本书；在另一本里点「听书」会先停掉
+ * 当前这本，并把它的朗读位置写回阅读记录（关闭悬浮窗停止时同样写回）。
  */
 import { createEffect, createRoot, createSignal, on } from "solid-js";
 import { bookMetaById, ensureLocalBookContent, localBookById } from "./books";
 import { isOnlineBook, type LocalBook } from "./booksTypes";
+import { buildTextMirror } from "./bookmarks";
+import { chapterUnits } from "./pagination";
+import { progressContextAt, resolveReadingTarget } from "./progress";
+import { shelfEntries, updateReadingLocation } from "./store";
 import { withHanBook, hanText } from "./hanDisplay";
 import { withDisplayReplacements } from "./textReplacements";
 import {
@@ -25,7 +30,7 @@ import {
 import { showToast } from "./toast";
 import { t } from "./i18n";
 import { createLogger } from "./logger";
-import { createTtsPlayer, type TtsPlayer } from "./ttsPlayer";
+import { createTtsPlayer, type TtsFocus, type TtsPlayer } from "./ttsPlayer";
 import { syncTtsForegroundService } from "./ttsService";
 
 const log = createLogger("tts");
@@ -148,6 +153,61 @@ const session = createRoot((): SessionApi => {
   });
   // 播放器建好后才能读它自己的焦点；构造期读到的是 0，不影响起播位置。
   focusChapterFallback = () => player.focus()?.chapterIndex ?? 0;
+
+  /** 会话最近一次的朗读焦点：stop 会清空播放器焦点，写回阅读记录要用它 */
+  let lastFocus: TtsFocus | null = null;
+  createEffect(() => {
+    const focus = player.focus();
+    if (focus) lastFocus = focus;
+  });
+
+  /**
+   * 把当前朗读位置写回这本书的阅读记录（与阅读页同一套显示副本镜像坐标）。
+   * 只在阅读页没有打开这本书时调用：阅读页在场时视图位置由阅读页自己落库，
+   * 写朗读位置会覆盖用户手动翻到的地方。朗读位置落后于已有记录（用户曾手动
+   * 读得更远）时也不写，避免把进度倒回去。调用即消费掉 lastFocus。
+   */
+  function saveListeningProgress(): void {
+    const id = sessionBookId();
+    const focus = lastFocus;
+    lastFocus = null;
+    if (!id || !focus) return;
+    if (view?.bookId === id || pendingView?.bookId === id) return;
+    const book = ttsDisplayBook(localBookById(id), id);
+    const chapter = book?.chapters[focus.chapterIndex];
+    if (!book || !chapter || chapter.cid !== focus.cid) return;
+    const mirror = buildTextMirror(chapterUnits(chapter));
+    const offset = Math.min(
+      Math.max(0, Math.floor(focus.item.start) || 0),
+      mirror.text.length,
+    );
+    const existing = shelfEntries()[id];
+    if (existing) {
+      const prev = resolveReadingTarget(book, existing);
+      if (prev && (
+        prev.chapterIndex > focus.chapterIndex ||
+        (prev.chapterIndex === focus.chapterIndex && prev.charOffset > offset)
+      )) return;
+    }
+    log.info("听书位置写回阅读记录", `book=${id}`, `chapter=${focus.chapterIndex}`, `offset=${offset}`);
+    updateReadingLocation(
+      id,
+      focus.chapterIndex,
+      focus.cid,
+      offset,
+      progressContextAt(mirror.text, offset),
+    );
+  }
+
+  // 会话停止（悬浮窗关闭 / 定时到点 / 全书读完）时写回朗读位置；
+  // 换书起播的 claim 在 stop 之前已先行写回，这里消费过的焦点不会重复写。
+  createEffect(on(
+    () => player.status(),
+    (status, prev) => {
+      if (status === "stopped" && prev !== "stopped") saveListeningProgress();
+    },
+    { defer: true },
+  ));
 
   createEffect(() => {
     if (player.status() === "stopped") setFollowWanted(true);
@@ -304,6 +364,8 @@ const session = createRoot((): SessionApi => {
     },
     claim: (bookId) => {
       if (!bookId || sessionBookId() === bookId) return;
+      // 换书前把上一本的朗读位置写回阅读记录（阅读页在场时由阅读页落库，不写）
+      saveListeningProgress();
       if (player.status() !== "stopped") player.stop();
       setSessionBookId(bookId);
     },

@@ -73,6 +73,8 @@ export const tts = {
   "tts.bubble.play": "Play",
   "tts.now.open": "Return to the book being read aloud",
   "tts.now.stop": "Stop listening",
+  "tts.now.collapse": "Collapse the listening window",
+  "tts.now.expand": "Expand the listening window",
 
   // Playback notices (ttsPlayer notify)
   "tts.notify.bookFinished": "Finished reading this book",

@@ -65,6 +65,8 @@ export const tts = {
   "tts.bubble.play": "播放",
   "tts.now.open": "回到正在听的书",
   "tts.now.stop": "停止听书",
+  "tts.now.collapse": "收起听书悬浮窗",
+  "tts.now.expand": "展开听书悬浮窗",
 
   // 播放提示（ttsPlayer 的 notify）
   "tts.notify.bookFinished": "本书已朗读完毕",

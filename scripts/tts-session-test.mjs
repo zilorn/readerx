@@ -4,10 +4,12 @@ import ts from "typescript";
 import * as solid from "../node_modules/solid-js/dist/solid.js";
 
 // 全局听书会话的生命周期回归：这里加载真实的 ttsSession / ttsPlayer，
-// 只替换书库、在线补章、翻译、日志和音频设备，验证三件事：
+// 只替换书库、在线补章、翻译、日志和音频设备，验证四件事：
 // 1. 模块求值（createRoot 里构造播放器）不能抛异常——否则 App 启动即白屏；
 // 2. 暂停后重开同一本书，初始章节恢复完成前不得重锚朗读位置；
-// 3. 在线章节还没补齐时起播，换书后旧起播不能把新书读起来。
+// 3. 在线章节还没补齐时起播，换书后旧起播不能把新书读起来；
+// 4. 离开阅读页后换书 / 关闭会话，把朗读位置写回上一本的阅读记录
+//    （阅读页在场时不写；朗读位置落后于已有记录时不写）。
 
 globalThis.window = globalThis;
 globalThis.addEventListener ??= () => {};
@@ -28,8 +30,13 @@ function makeBook(id, chapters) {
 const books = new Map([
   ["A", makeBook("A", [["A0。"], ["A1。"], ["A2。"], ["A3。"]])],
   ["B", makeBook("B", [["B0。"], ["B1。"]])],
+  ["C", makeBook("C", [["C0a。", "C0b。", "C0c。"], ["C1a。", "C1b。"]])],
 ]);
 books.get("A").online = true;
+
+// 阅读记录写回的落点：updateReadingLocation 的调用都记在这里
+const shelfUpdates = [];
+const shelfMap = {};
 
 const logs = [];
 const logger = Object.fromEntries(["debug", "info", "warn", "error"].map((level) => [
@@ -129,6 +136,38 @@ const mocks = {
   },
   "./ttsDecodeGuide": { isLinuxDesktop: () => false },
   "./ttsService": { syncTtsForegroundService: () => {} },
+  // 写回阅读记录用的镜像 / 定位工具：与分句桩同一套「段间 +1 字符」坐标
+  "./bookmarks": {
+    buildTextMirror: (units) => {
+      const text = units.map((unit) => unit.text).join("\n");
+      const unitStart = [];
+      let offset = 0;
+      for (const unit of units) {
+        unitStart.push(offset);
+        offset += unit.text.length + 1;
+      }
+      return { text, unitStart };
+    },
+  },
+  "./pagination": {
+    chapterUnits: (chapter) =>
+      (chapter.paragraphs ?? []).map((text) => ({ kind: "p", text: String(text ?? "") })),
+  },
+  "./progress": {
+    progressContextAt: (text, offset) => text.slice(offset, offset + 48),
+    resolveReadingTarget: (book, loc) => {
+      const chapterIndex = book.chapters.findIndex((chapter) => chapter.cid === loc.chapterCid);
+      if (chapterIndex < 0) return null;
+      return { chapterIndex, chapterCid: loc.chapterCid, charOffset: loc.charOffset ?? 0, certain: true };
+    },
+  },
+  "./store": {
+    shelfEntries: () => shelfMap,
+    updateReadingLocation: (bookId, chapter, chapterCid, charOffset, context) => {
+      shelfUpdates.push({ bookId, chapter, chapterCid, charOffset, context });
+      shelfMap[bookId] = { bookId, chapter, chapterCid, charOffset, context, updatedAt: Date.now() };
+    },
+  },
 };
 
 function load(name) {
@@ -235,4 +274,107 @@ assert.equal(player.focus()?.chapterIndex, 0);
 assert.equal(spoken.at(-1), "B0。", "读的是 B 的正文");
 player.stop();
 
-process.stdout.write("TTS 会话生命周期回归通过：启动构造、暂停重开与换书起播\n");
+// 4. 离开阅读页后换书：把上一本的朗读位置写回它的阅读记录。
+session.detachTtsReader("B");
+session.claimTtsBook("C");
+let chapterC = 0;
+session.attachTtsReader({
+  bookId: "C",
+  chapterIndex: () => chapterC,
+  navigateChapter: (index) => { chapterC = index; },
+  readingOffset: () => null,
+  pageOffsets: async () => [],
+});
+session.confirmTtsReaderView();
+player.start();
+await settle(() => player.status() === "playing" && player.focus()?.chapterIndex === 0, "C 起播");
+player.next();
+await settle(() => player.focus()?.item.start === 5 && player.status() === "playing", "C 推进到第二句");
+session.detachTtsReader("C"); // 退出阅读页，听书继续
+assert.equal(player.status(), "playing", "离开阅读页后仍在朗读");
+const updatesBeforeSwitch = shelfUpdates.length;
+session.claimTtsBook("B"); // 在另一本里点「听书」
+assert.equal(session.ttsSessionBookId(), "B");
+assert.equal(shelfUpdates.length, updatesBeforeSwitch + 1, "换书只写回上一本一次");
+assert.deepEqual(shelfUpdates.at(-1), {
+  bookId: "C",
+  chapter: 0,
+  chapterCid: "C-0",
+  charOffset: 5,
+  context: "C0b。\nC0c。",
+}, "写回的是当前朗读句的镜像位置与快照");
+
+// 5. 阅读页不在场时关闭会话（悬浮窗关闭 / 定时到点）同样写回；阅读页在场时不写。
+player.start();
+await settle(() => player.status() === "playing", "B 再次起播");
+player.next();
+await settle(() => player.focus()?.chapterIndex === 1, "B 跨章到第 2 章");
+const updatesBeforeStop = shelfUpdates.length;
+player.stop();
+await settle(() => shelfUpdates.length > updatesBeforeStop, "停止后写回");
+assert.deepEqual(shelfUpdates.at(-1), {
+  bookId: "B",
+  chapter: 1,
+  chapterCid: "B-1",
+  charOffset: 0,
+  context: "B1。",
+}, "关闭会话写回朗读位置");
+// 阅读页打开同一本时停止：视图位置由阅读页自己落库，会话不写。
+session.attachTtsReader({ ...binding, bookId: "B" });
+session.confirmTtsReaderView();
+player.start();
+await settle(() => player.status() === "playing", "B 阅读页在场起播");
+const updatesWithReader = shelfUpdates.length;
+player.stop();
+await new Promise((resolve) => setTimeout(resolve, 60));
+assert.equal(shelfUpdates.length, updatesWithReader, "阅读页在场时停止不写回");
+session.detachTtsReader("B");
+
+// 6. 朗读位置落后于已有阅读记录（用户曾手动读得更远）时不写，避免进度倒退。
+shelfMap.C = { bookId: "C", chapter: 1, chapterCid: "C-1", charOffset: 3, updatedAt: Date.now() };
+session.claimTtsBook("C");
+session.attachTtsReader({
+  bookId: "C",
+  chapterIndex: () => chapterC,
+  navigateChapter: (index) => { chapterC = index; },
+  readingOffset: () => null,
+  pageOffsets: async () => [],
+});
+session.confirmTtsReaderView();
+chapterC = 0;
+player.start();
+await settle(() => player.status() === "playing" && player.focus()?.chapterIndex === 0, "C 重新起播");
+session.detachTtsReader("C");
+const updatesBehind = shelfUpdates.length;
+session.claimTtsBook("B");
+assert.equal(shelfUpdates.length, updatesBehind, "落后的朗读位置不覆盖更远的阅读记录");
+
+// 6b. 朗读位置领先于已有记录时照常写回。
+shelfMap.C = { bookId: "C", chapter: 0, chapterCid: "C-0", charOffset: 5, updatedAt: Date.now() };
+session.claimTtsBook("C");
+session.attachTtsReader({
+  bookId: "C",
+  chapterIndex: () => chapterC,
+  navigateChapter: (index) => { chapterC = index; },
+  readingOffset: () => null,
+  pageOffsets: async () => [],
+});
+session.confirmTtsReaderView();
+chapterC = 0;
+player.start();
+await settle(() => player.status() === "playing" && player.focus()?.chapterIndex === 0, "C 第三次起播");
+player.next();
+await settle(() => player.focus()?.item.start === 5, "C 第二句");
+player.next();
+await settle(() => player.focus()?.item.start === 10, "C 第三句");
+player.next();
+await settle(() => player.focus()?.chapterIndex === 1, "C 朗读推进到第 2 章");
+session.detachTtsReader("C");
+const updatesAhead = shelfUpdates.length;
+session.claimTtsBook("B");
+assert.equal(shelfUpdates.length, updatesAhead + 1, "领先的朗读位置写回");
+assert.equal(shelfUpdates.at(-1).chapterCid, "C-1");
+assert.equal(shelfUpdates.at(-1).charOffset, 0);
+player.stop();
+
+process.stdout.write("TTS 会话生命周期回归通过：启动构造、暂停重开、换书起播与阅读记录写回\n");
