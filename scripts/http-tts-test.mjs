@@ -11,6 +11,7 @@ globalThis.fetch = async (url, init) => {
 const deps = {
   "@tauri-apps/api/core": { isTauri: () => false }, "@tauri-apps/plugin-http": {},
   "./ttsSettings": {
+    currentTtsConfigId: () => "cfg-test",
     currentTtsRate: () => prefs.rate, httpTtsMethod: () => prefs.method,
     httpTtsUrl: () => prefs.url, httpTtsBody: () => prefs.body,
   },

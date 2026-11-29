@@ -188,6 +188,7 @@ pub fn run() {
             commands::readerx_tts_cache_stats,
             commands::readerx_tts_cache_apply_limit,
             commands::readerx_tts_cache_clear,
+            commands::readerx_tts_cache_clear_config,
             commands::readerx_storage_usage,
             commands::readerx_storage_cleanup,
             commands::readerx_license_text,

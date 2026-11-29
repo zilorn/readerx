@@ -105,6 +105,8 @@ const mocks = {
   "./ttsSettings": {
     currentTtsPageSplit: () => false,
     currentTtsEngine: () => engine,
+    currentTtsConfigId: () => "cfg-test",
+    setActiveTtsConfig() {},
     currentTtsRate: () => 1,
     currentTtsVoice: () => "test-voice",
     ensureTtsPrefsLoaded: async () => {},
@@ -124,7 +126,7 @@ const mocks = {
   },
   "./httpTts": {
     httpHasRatePlaceholder: () => false,
-    httpRequestFingerprint: () => "",
+    httpCacheFingerprint: () => "test",
     synthesizeHttpAudio: async () => { throw new Error("http engine not used"); },
   },
   "./webAudio": {

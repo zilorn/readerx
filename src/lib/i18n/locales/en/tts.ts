@@ -22,6 +22,15 @@ export const tts = {
   "tts.section.rate": "Speed",
   "tts.section.timer": "Sleep timer",
 
+  // Custom source configurations
+  "tts.config.add": "Add configuration",
+  "tts.config.name": "Configuration name",
+  "tts.config.namePlaceholder": "For example: local voice server",
+  "tts.config.unnamed": "Untitled configuration",
+  "tts.config.remove": "Delete this configuration",
+  "tts.config.removeConfirm": "Tap again to delete",
+  "tts.config.removeHint": "Also clears cached audio for this configuration",
+
   // Engines
   "tts.engine.native": "System voice",
   "tts.engine.nativeDesc": "System TTS",
@@ -35,7 +44,7 @@ export const tts = {
   "tts.voice.default": "System default voice",
 
   // Pre-synthesis
-  "tts.prewarm.book": "Pre-synthesize the whole book (saved to the per-book cache)",
+  "tts.prewarm.book": "Pre-synthesize the whole book (saved to this configuration's cache)",
   "tts.prewarm.bookAria": "Pre-synthesize the whole book",
   "tts.prewarm.running": "Pre-synthesizing {text}",
 
@@ -50,7 +59,7 @@ export const tts = {
   "tts.help.postBody": "A POST body starting with { or [ is sent as JSON, anything else as form encoding",
   "tts.help.audioBytes": "The server should return audio bytes (mp3 / wav / ogg)",
   "tts.help.cache":
-    "Synthesized audio is cached per book (Settings → Listening cache to view or clear)",
+    "Audio is cached per book and configuration; changing the URL or name keeps it (Settings → Listening cache to view or clear)",
 
   // Timer
   "tts.timer.off": "Off",

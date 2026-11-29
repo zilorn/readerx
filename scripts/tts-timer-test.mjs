@@ -25,6 +25,7 @@ const mocks = {
   "./backend": {},
   "./ttsSettings": {
     currentTtsPageSplit: () => false, currentTtsEngine: () => engine,
+    currentTtsConfigId: () => "cfg-test", setActiveTtsConfig() {},
     currentTtsRate: () => 1, currentTtsVoice: () => "test",
     ensureTtsPrefsLoaded: async () => {}, httpTtsConfigured: () => true,
     setTtsEngine() {}, setTtsRate() {}, setTtsVoice() {},
@@ -39,7 +40,7 @@ const mocks = {
     },
   },
   "./httpTts": {
-    httpHasRatePlaceholder: () => false, httpRequestFingerprint: () => "test",
+    httpHasRatePlaceholder: () => false, httpCacheFingerprint: () => "test",
     synthesizeHttpAudio: async () => ({ bytes: new Uint8Array([1]), mime: "audio/wav" }),
   },
   "./webAudio": {

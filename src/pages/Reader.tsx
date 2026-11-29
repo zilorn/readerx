@@ -5982,6 +5982,7 @@ export default function ReaderPage() {
             <TtsSheet
               open={ttsSettingsOpen()}
               engine={ttsPlayer.engine}
+              configId={ttsPlayer.configId}
               rate={ttsPlayer.rate}
               voiceId={ttsPlayer.voice}
               timerMode={ttsPlayer.timerMode}
@@ -5989,6 +5990,7 @@ export default function ReaderPage() {
               timerFinishChapter={ttsPlayer.timerFinishChapter}
               timerRemainSec={ttsPlayer.timerRemainSec}
               onEngine={(engine) => ttsPlayer.setEngine(engine)}
+              onConfig={(configId) => ttsPlayer.setConfig(configId)}
               onRate={(rate) => ttsPlayer.setRate(rate)}
               onVoice={(voiceId) => ttsPlayer.setVoice(voiceId)}
               onTimer={(mode, minutes) => ttsPlayer.setTimer(mode, minutes)}

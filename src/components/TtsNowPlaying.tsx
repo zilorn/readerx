@@ -169,6 +169,7 @@ export function TtsNowPlaying() {
       <TtsSheet
         open={settingsOpen()}
         engine={player.engine}
+        configId={player.configId}
         rate={player.rate}
         voiceId={player.voice}
         timerMode={player.timerMode}
@@ -176,6 +177,7 @@ export function TtsNowPlaying() {
         timerFinishChapter={player.timerFinishChapter}
         timerRemainSec={player.timerRemainSec}
         onEngine={(engine) => player.setEngine(engine)}
+        onConfig={(configId) => player.setConfig(configId)}
         onRate={(rate) => player.setRate(rate)}
         onVoice={(voiceId) => player.setVoice(voiceId)}
         onTimer={(mode, minutes) => player.setTimer(mode, minutes)}

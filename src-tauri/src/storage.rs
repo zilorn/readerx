@@ -269,10 +269,14 @@ pub(crate) fn remove_state<R: tauri::Runtime>(app: &AppHandle<R>, key: &str) -> 
 }
 
 // ---------------------------------------------------------------------------
-// 听书音频缓存：按书籍独立目录存放（每句一个文件 + .mime 元数据）。
+// 听书音频缓存：按「书籍 + 自定义源配置 id」分目录存放（每句一个文件 + .mime 元数据）。
 // WebView 不落盘：全部经 command 读写；文件数超上限时按修改时间淘汰最旧。
-// 上限是**每本书**的条目数，用户可在「设置 → 数据 → 管理听书缓存」里调整
-// （`readerx.ttsCacheLimit`，0 = 不限）。
+// 配置 id 创建后不变，改地址 / 配置名不会换目录，已合成音频继续复用。
+// 上限是**每本书（所有配置合计）**的条目数，用户可在「设置 → 数据 → 听书缓存」
+// 里调整（`readerx.ttsCacheLimit`，0 = 不限）。
+//
+// 旧版缓存平铺在 tts-audio/<book>/<旧指纹 key>。读取未命中时按调用方给的旧 key
+// 再查一次，命中后搬到 tts-audio/<book>/<config>/<key>（懒迁移），升级不丢音频。
 // ---------------------------------------------------------------------------
 
 /// 每本书最多保留的音频条目数的默认值（未设置偏好时用它）
@@ -292,6 +296,12 @@ fn valid_audio_key(key: &str) -> bool {
         && key
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
+}
+
+/// 配置 id 同时是缓存目录名：沿用状态/书籍 id 的安全字符集，并拒绝点号
+/// （与前端生成规则保持一致，避免 `..`/扩展名之类歧义）。
+fn valid_tts_config_id(id: &str) -> bool {
+    valid_component(id) && !id.contains('.')
 }
 
 /// 归一化偏好里的上限：非法 / 缺失 → 默认值；0 表示不限；其余截断到 [1, MAX]。
@@ -320,6 +330,17 @@ fn tts_cache_dir<R: tauri::Runtime>(app: &AppHandle<R>, book_id: &str) -> Result
     Ok(data_root(app)?.join("tts-audio").join(book_id))
 }
 
+fn tts_config_dir<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    book_id: &str,
+    config_id: &str,
+) -> Result<PathBuf, String> {
+    if !valid_tts_config_id(config_id) {
+        return Err("非法的配置 id".to_string());
+    }
+    Ok(tts_cache_dir(app, book_id)?.join(config_id))
+}
+
 /// 删除某本书的听书音频缓存目录（不存在也不报错）。删书时随书一起清理。
 pub(crate) fn remove_book_tts_cache<R: tauri::Runtime>(
     app: &AppHandle<R>, book_id: &str,
@@ -331,10 +352,11 @@ pub(crate) fn remove_book_tts_cache<R: tauri::Runtime>(
     Ok(())
 }
 
-/// 写入一句缓存音频；条目数超限时淘汰最旧（按修改时间）。
+/// 写入一句缓存音频到该配置目录；整本书条目数超限时淘汰最旧（按修改时间）。
 pub(crate) fn put_tts_audio<R: tauri::Runtime>(
     app: &AppHandle<R>,
     book_id: &str,
+    config_id: &str,
     key: &str,
     mime: &str,
     bytes: &[u8],
@@ -342,32 +364,127 @@ pub(crate) fn put_tts_audio<R: tauri::Runtime>(
     if !valid_audio_key(key) {
         return Err("非法的音频缓存 key".to_string());
     }
-    let dir = tts_cache_dir(app, book_id)?;
+    let dir = tts_config_dir(app, book_id, config_id)?;
     ensure_dir(&dir)?;
     fs::write(dir.join(key), bytes).map_err(|e| format!("写入听书缓存失败: {e}"))?;
     fs::write(dir.join(format!("{key}.mime")), mime)
         .map_err(|e| format!("写入听书缓存元数据失败: {e}"))?;
-    prune_tts_cache(&dir, tts_cache_limit(app));
+    prune_tts_cache(&tts_cache_dir(app, book_id)?, tts_cache_limit(app));
     Ok(())
 }
 
-/// 读取一句缓存音频；不存在返回 None。
+fn read_cached_audio(dir: &Path, key: &str) -> Result<Option<(String, Vec<u8>)>, String> {
+    let data_path = dir.join(key);
+    if !data_path.is_file() {
+        return Ok(None);
+    }
+    let mime = fs::read_to_string(dir.join(format!("{key}.mime")))
+        .unwrap_or_else(|_| "audio/mpeg".to_string());
+    let bytes = fs::read(&data_path).map_err(|e| format!("读取听书缓存失败: {e}"))?;
+    Ok(Some((mime, bytes)))
+}
+
+/// 把旧版平铺的缓存文件搬到该配置目录；搬不动就保持原样等下次/淘汰。
+fn migrate_legacy_audio(book_dir: &Path, dir: &Path, legacy_key: &str, key: &str) -> bool {
+    let old_data = book_dir.join(legacy_key);
+    if !old_data.is_file() {
+        return false;
+    }
+    if fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let new_data = dir.join(key);
+    if new_data.exists() {
+        // 上一次迁移已经写好目标，旧文件只是重复副本
+        let _ = fs::remove_file(&old_data);
+    } else if fs::rename(&old_data, &new_data).is_err() {
+        let Ok(bytes) = fs::read(&old_data) else {
+            return false;
+        };
+        if fs::write(&new_data, bytes).is_err() {
+            return false;
+        }
+        let _ = fs::remove_file(&old_data);
+    }
+    let old_mime = book_dir.join(format!("{legacy_key}.mime"));
+    let new_mime = dir.join(format!("{key}.mime"));
+    if old_mime.is_file() {
+        if new_mime.exists() {
+            let _ = fs::remove_file(&old_mime);
+        } else if let Ok(mime) = fs::read_to_string(&old_mime) {
+            let _ = fs::write(&new_mime, mime);
+            let _ = fs::remove_file(&old_mime);
+        }
+    }
+    true
+}
+
+/// 读取一句缓存音频的落盘部分（便于单测）：先查配置目录，未命中再按旧 key 懒迁移。
+fn read_or_migrate_audio(
+    book_dir: &Path,
+    dir: &Path,
+    key: &str,
+    legacy_keys: &[String],
+) -> Result<Option<(String, Vec<u8>)>, String> {
+    if let Some(hit) = read_cached_audio(dir, key)? {
+        return Ok(Some(hit));
+    }
+    if legacy_keys.is_empty() || !book_dir.is_dir() {
+        return Ok(None);
+    }
+    for legacy in legacy_keys {
+        if legacy == key || !valid_audio_key(legacy) {
+            continue;
+        }
+        if migrate_legacy_audio(book_dir, dir, legacy, key) {
+            log::debug!("听书缓存已从旧布局迁移");
+            return read_cached_audio(dir, key);
+        }
+    }
+    Ok(None)
+}
+
+/// 读取一句缓存音频；先查该配置目录，未命中再按旧版 key 懒迁移；都不存在返回 None。
 pub(crate) fn get_tts_audio<R: tauri::Runtime>(
     app: &AppHandle<R>,
     book_id: &str,
+    config_id: &str,
     key: &str,
+    legacy_keys: &[String],
 ) -> Result<Option<(String, Vec<u8>)>, String> {
     if !valid_audio_key(key) {
         return Err("非法的音频缓存 key".to_string());
     }
-    let dir = tts_cache_dir(app, book_id)?;
-    let data_path = dir.join(key);
-    if !data_path.exists() {
-        return Ok(None);
+    let dir = tts_config_dir(app, book_id, config_id)?;
+    let book_dir = tts_cache_dir(app, book_id)?;
+    read_or_migrate_audio(&book_dir, &dir, key, legacy_keys)
+}
+
+/// 收集一本书下所有音频文件（书籍根目录的旧版平铺文件 + 各配置子目录），
+/// 不跟随符号链接、最多下探一层，避免误删缓存目录外的东西。
+fn collect_tts_audio(dir: &Path, depth: u8, out: &mut Vec<(SystemTime, PathBuf)>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if depth == 0 {
+                collect_tts_audio(&path, 1, out);
+            }
+            continue;
+        }
+        if path.extension().and_then(|s| s.to_str()) == Some("mime") {
+            continue;
+        }
+        out.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), path));
     }
-    let mime = fs::read_to_string(dir.join(format!("{key}.mime"))).unwrap_or_else(|_| "audio/mpeg".to_string());
-    let bytes = fs::read(&data_path).map_err(|e| format!("读取听书缓存失败: {e}"))?;
-    Ok(Some((mime, bytes)))
 }
 
 /// 淘汰最旧的音频文件（保留 .mime 不参与计数；删除时连同元数据一起删）。
@@ -376,20 +493,27 @@ fn prune_tts_cache(dir: &Path, limit: u64) {
     if limit == TTS_CACHE_LIMIT_UNLIMITED {
         return;
     }
+    let mut audios: Vec<(SystemTime, PathBuf)> = Vec::new();
+    collect_tts_audio(dir, 0, &mut audios);
+    prune_tts_cache_files(select_tts_cache_evictions(audios, limit));
+    remove_empty_tts_dirs(dir);
+}
+
+/// 淘汰后清掉空的配置目录（书籍根目录保留）。
+fn remove_empty_tts_dirs(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let mut audios: Vec<(SystemTime, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.extension().and_then(|s| s.to_str()) == Some("mime") {
+        if !path.is_dir() {
             continue;
         }
-        if let Ok(meta) = fs::metadata(&path) {
-            audios.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), path));
+        let empty = fs::read_dir(&path).map(|mut it| it.next().is_none()).unwrap_or(false);
+        if empty {
+            let _ = fs::remove_dir(&path);
         }
     }
-    prune_tts_cache_files(select_tts_cache_evictions(audios, limit));
 }
 
 /// 删除淘汰出来的音频文件，并连带删除同名 `.mime` 元数据。
@@ -451,20 +575,7 @@ pub(crate) fn list_tts_cache<R: tauri::Runtime>(
         if !dir_path.is_dir() {
             continue;
         }
-        let mut files: u64 = 0;
-        let mut bytes: u64 = 0;
-        if let Ok(entries) = fs::read_dir(&dir_path) {
-            for file in entries.flatten() {
-                let path = file.path();
-                if path.extension().and_then(|s| s.to_str()) == Some("mime") {
-                    continue;
-                }
-                files += 1;
-                if let Ok(meta) = fs::metadata(&path) {
-                    bytes += meta.len();
-                }
-            }
-        }
+        let (files, bytes) = tts_cache_footprint(&dir_path);
         if files > 0 {
             let book_id = entry.file_name().to_string_lossy().into_owned();
             stats.push(TtsCacheStat { book_id, files, bytes });
@@ -472,6 +583,74 @@ pub(crate) fn list_tts_cache<R: tauri::Runtime>(
     }
     stats.sort_by(|a, b| a.book_id.cmp(&b.book_id));
     Ok(stats)
+}
+
+/// 统计一本书的音频条目数与字节数（旧版平铺 + 各配置目录）。
+fn tts_cache_footprint(dir: &Path) -> (u64, u64) {
+    let mut files = 0u64;
+    let mut bytes = 0u64;
+    let mut add = |path: &Path| {
+        if path.extension().and_then(|s| s.to_str()) == Some("mime") {
+            return;
+        }
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return;
+        };
+        if !meta.is_file() {
+            return;
+        }
+        files += 1;
+        bytes += meta.len();
+    };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if meta.file_type().is_symlink() {
+            continue;
+        }
+        if meta.is_dir() {
+            if let Ok(sub) = fs::read_dir(&path) {
+                for file in sub.flatten() {
+                    add(&file.path());
+                }
+            }
+        } else {
+            add(&path);
+        }
+    }
+    (files, bytes)
+}
+
+/// 清除某份配置在全部书籍下的缓存（删除配置时调用）。
+pub(crate) fn clear_tts_config_cache<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    config_id: &str,
+) -> Result<(), String> {
+    if !valid_tts_config_id(config_id) {
+        return Err("非法的配置 id".to_string());
+    }
+    let root = data_root(app)?.join("tts-audio");
+    if !root.exists() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(&root).map_err(|e| format!("读取听书缓存目录失败: {e}"))?.flatten() {
+        let book_dir = entry.path();
+        if !book_dir.is_dir() {
+            continue;
+        }
+        let dir = book_dir.join(config_id);
+        if dir.is_dir() {
+            fs::remove_dir_all(&dir).map_err(|e| format!("清除配置听书缓存失败: {e}"))?;
+        }
+    }
+    // 旧版平铺文件无法反推属于哪份配置，留给额度淘汰/清空缓存处理。
+    log::info!("已清除配置听书缓存 config={config_id}");
+    Ok(())
 }
 
 /// 清除听书缓存：book_id 为 None 清空全部书籍
@@ -768,5 +947,84 @@ mod tests {
         assert!(valid_audio_key("a-b_c9"));
         assert!(!valid_audio_key("a.b"));
         assert!(!valid_audio_key(""));
+    }
+
+    #[test]
+    fn config_id_must_be_a_safe_directory_name() {
+        assert!(valid_tts_config_id("cfg-abc_123"));
+        assert!(!valid_tts_config_id(""));
+        assert!(!valid_tts_config_id(".."));
+        assert!(!valid_tts_config_id("a/b"));
+        assert!(!valid_tts_config_id("cfg.a"));
+    }
+
+    fn temp_cache_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!(
+            "readerx-tts-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn cache_footprint_counts_legacy_and_config_files() {
+        // 旧版平铺文件与配置子目录都要计入，`.mime` 元数据不计
+        let dir = temp_cache_dir("footprint");
+        fs::create_dir_all(dir.join("cfg-a")).unwrap();
+        fs::write(dir.join("legacy"), b"old").unwrap();
+        fs::write(dir.join("legacy.mime"), "audio/mpeg").unwrap();
+        fs::write(dir.join("cfg-a/abc"), b"12345").unwrap();
+        fs::write(dir.join("cfg-a/abc.mime"), "audio/wav").unwrap();
+        assert_eq!(tts_cache_footprint(&dir), (2, 8));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn migrates_legacy_file_into_config_dir() {
+        // 懒迁移：把书籍根目录的旧 key 搬到配置目录的新 key，并带走 .mime
+        let dir = temp_cache_dir("migrate");
+        let config_dir = dir.join("cfg-a");
+        fs::create_dir_all(&config_dir).unwrap();
+        fs::write(dir.join("oldkey"), b"audio").unwrap();
+        fs::write(dir.join("oldkey.mime"), "audio/wav").unwrap();
+        assert!(migrate_legacy_audio(&dir, &config_dir, "oldkey", "newkey"));
+        assert!(!dir.join("oldkey").exists());
+        assert!(!dir.join("oldkey.mime").exists());
+        assert_eq!(fs::read(config_dir.join("newkey")).unwrap(), b"audio");
+        assert_eq!(
+            fs::read_to_string(config_dir.join("newkey.mime")).unwrap(),
+            "audio/wav"
+        );
+        assert!(!migrate_legacy_audio(&dir, &config_dir, "missing", "newkey"));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn reads_and_migrates_legacy_audio_on_first_lookup() {
+        // 完整读取路径：首次按旧 key 命中并搬进配置目录，之后直接按新 key 命中
+        let dir = temp_cache_dir("read-migrate");
+        let config_dir = dir.join("cfg-a");
+        fs::write(dir.join("oldkey"), b"audio").unwrap();
+        fs::write(dir.join("oldkey.mime"), "audio/wav").unwrap();
+        let legacy = vec!["oldkey".to_string()];
+        let hit = read_or_migrate_audio(&dir, &config_dir, "newkey", &legacy)
+            .unwrap()
+            .unwrap();
+        assert_eq!(hit.0, "audio/wav");
+        assert_eq!(hit.1, b"audio");
+        assert!(!dir.join("oldkey").exists(), "迁移后旧文件应删除");
+        let again = read_or_migrate_audio(&dir, &config_dir, "newkey", &[])
+            .unwrap()
+            .unwrap();
+        assert_eq!(again.0, "audio/wav");
+        assert!(read_or_migrate_audio(&dir, &config_dir, "missing", &["nope".to_string()])
+            .unwrap()
+            .is_none());
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

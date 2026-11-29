@@ -225,6 +225,8 @@ pub async fn readerx_bookmarks_put(
 pub async fn readerx_tts_cache_put(
     app: AppHandle,
     book_id: String,
+    // 自定义源配置 id（缓存按配置分目录）
+    config_id: String,
     key: String,
     // 音频字节（base64）
     data: String,
@@ -235,7 +237,7 @@ pub async fn readerx_tts_cache_put(
         .decode(data)
         .map_err(|e| format!("音频缓存数据不是合法 base64: {e}"))?;
     blocking("音频缓存写入", move || {
-        storage::put_tts_audio(&app, &book_id, &key, &mime, &bytes)
+        storage::put_tts_audio(&app, &book_id, &config_id, &key, &mime, &bytes)
     })
     .await
 }
@@ -245,13 +247,19 @@ pub async fn readerx_tts_cache_put(
 pub async fn readerx_tts_cache_get(
     app: AppHandle,
     book_id: String,
+    config_id: String,
     key: String,
+    // 旧版指纹 key（升级懒迁移用），按顺序尝试
+    legacy_keys: Vec<String>,
 ) -> Result<Option<CachedAudio>, String> {
     blocking("音频缓存读取", move || -> Result<Option<CachedAudio>, String> {
-        Ok(storage::get_tts_audio(&app, &book_id, &key)?.map(|(mime, bytes)| CachedAudio {
-            data: B64.encode(bytes),
-            mime,
-        }))
+        Ok(
+            storage::get_tts_audio(&app, &book_id, &config_id, &key, &legacy_keys)?
+                .map(|(mime, bytes)| CachedAudio {
+                    data: B64.encode(bytes),
+                    mime,
+                }),
+        )
     })
     .await
 }
@@ -286,6 +294,18 @@ pub async fn readerx_tts_cache_clear(
 ) -> Result<(), String> {
     blocking("听书缓存清理", move || {
         storage::clear_tts_cache(&app, book_id.as_deref())
+    })
+    .await
+}
+
+/// 清除某份自定义源配置在全部书籍下的音频（删除配置时调用）
+#[tauri::command]
+pub async fn readerx_tts_cache_clear_config(
+    app: AppHandle,
+    config_id: String,
+) -> Result<(), String> {
+    blocking("配置听书缓存清理", move || {
+        storage::clear_tts_config_cache(&app, &config_id)
     })
     .await
 }

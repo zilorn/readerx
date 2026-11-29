@@ -15,7 +15,7 @@
  *   只有面板里选「关闭」或真的到点才解除；
  * - 预热：HTTP 引擎下由阅读页按需触发 —— 用户起播或打开听书面板后才预热当前章节
  *   窗口（只读书不听说时不发起合成请求）；也可 warmBook 批量把整本书逐句合成进
- *   按书籍的磁盘缓存（同书同声源下次直接命中，不再请求）。
+ *   按「书籍 + 配置 id」的磁盘缓存（同书同配置下次直接命中，不再请求）。
  * - 视图章节由外部（阅读页）驱动：跟读跟随中引擎自动跨章用 jumpChapter +
  *   navigateChapter 把视图一并切到新章；用户取消跟读后，引擎只在内部推进朗读
  *   章节、不再挪动阅读视图（阅读页可经「返回跟读」把视图追回朗读句所在章）。
@@ -30,11 +30,13 @@ import type { LocalBookChapter } from "./booksTypes";
 import {
   currentTtsPageSplit,
   currentTtsEngine,
+  currentTtsConfigId,
   currentTtsRate,
   currentTtsVoice,
   ensureTtsPrefsLoaded,
   httpTtsConfigured,
   setTtsEngine as persistEngine,
+  setActiveTtsConfig,
   setTtsRate as persistRate,
   setTtsVoice as persistVoice,
   type TtsEngine,
@@ -50,7 +52,7 @@ import {
 } from "./ttsEngine";
 import {
   httpHasRatePlaceholder,
-  httpRequestFingerprint,
+  httpCacheFingerprint,
   synthesizeHttpAudio,
 } from "./httpTts";
 import {
@@ -82,7 +84,7 @@ export interface TtsFocus {
 }
 
 export interface TtsPlayerCtx {
-  /** 当前书籍 id（用于按书籍持久化音频缓存） */
+  /** 当前书籍 id（音频缓存按「书籍 + 配置 id」持久化） */
   bookId: () => string;
   /** 视图所在章节（阅读页当前章节） */
   chapterIndex: () => number;
@@ -125,6 +127,8 @@ export interface TtsPlayer {
   timerFinishChapter: () => boolean;
   timerRemainSec: () => number | null;
   engine: () => TtsEngine;
+  /** 当前自定义源配置 id（听书面板高亮与切换用） */
+  configId: () => string;
   rate: () => number;
   voice: () => string;
   /** 悬浮球等处展示的“引擎/音色”短文案 */
@@ -145,6 +149,8 @@ export interface TtsPlayer {
   setRate: (rate: number) => void;
   setVoice: (voiceId: string) => void;
   setEngine: (engine: TtsEngine) => void;
+  /** 切换自定义源配置：清理内存音频并按新配置重读当前句 */
+  setConfig: (configId: string) => void;
   /** 设定定时停止（"off" 关闭）；定时不随停止朗读清除（分钟倒计时在停止期间冻结） */
   setTimer: (mode: TtsTimerMode, minutes?: number) => void;
   /** 仅分钟定时可用；修改收尾开关不重启倒计时。 */
@@ -161,7 +167,7 @@ export interface TtsPlayer {
    */
   warmup: () => void;
   /**
-   * 批量预热整本书（HTTP 源）：逐句合成写进按书籍的缓存。
+   * 批量预热整本书（HTTP 源）：逐句合成写进当前配置的音频缓存。
    * 播放开始即中止；进度经回调上报。返回处理成功的句数（可能少于总数）。
    */
   warmBook: (onProgress?: (done: number, total: number) => void) => Promise<number>;
@@ -313,7 +319,7 @@ export function createTtsPlayer(ctx: TtsPlayerCtx): TtsPlayer {
 
   /** 缓存键包含实际显示句子，等长替换后不能复用同坐标的旧音频。键不写入日志。 */
   function httpCacheKey(item: ChapterSpeechItem): string {
-    return JSON.stringify([httpRequestFingerprint(), item.text]);
+    return JSON.stringify([httpCacheFingerprint(), item.text]);
   }
 
   /** 停掉当前 WebAudio 节点（停止/换句前调用） */
@@ -998,6 +1004,13 @@ export function createTtsPlayer(ctx: TtsPlayerCtx): TtsPlayer {
     applySettingChange();
   }
 
+  function setConfig(configId: string): void {
+    if (configId === currentTtsConfigId()) return;
+    setActiveTtsConfig(configId);
+    audioBytesCache.clear(); // 每份配置的合成产物互相独立
+    applySettingChange();
+  }
+
   function clearTimerHandle(): void {
     if (timerHandle !== undefined) {
       window.clearInterval(timerHandle);
@@ -1118,7 +1131,7 @@ export function createTtsPlayer(ctx: TtsPlayerCtx): TtsPlayer {
   }
 
   /**
-   * 批量预热整本书：从第 0 章到最后一章逐句合成写进按书籍的缓存。
+   * 批量预热整本书：从第 0 章到最后一章逐句合成写进当前配置的音频缓存。
    * 仅 HTTP 源可用；一旦开始播放立即中止。返回成功处理（含命中缓存）的句数。
    */
   async function warmBook(onProgress?: (done: number, total: number) => void): Promise<number> {
@@ -1231,6 +1244,7 @@ export function createTtsPlayer(ctx: TtsPlayerCtx): TtsPlayer {
     timerFinishChapter,
     timerRemainSec,
     engine: currentTtsEngine,
+    configId: currentTtsConfigId,
     rate: currentTtsRate,
     voice: currentTtsVoice,
     voiceName: voiceNameForEngine,
@@ -1244,6 +1258,7 @@ export function createTtsPlayer(ctx: TtsPlayerCtx): TtsPlayer {
     setRate,
     setVoice,
     setEngine,
+    setConfig,
     setTimer,
     setTimerFinishChapter,
     noteViewChapter,

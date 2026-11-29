@@ -16,6 +16,15 @@ export const tts = {
   "tts.section.rate": "倍速",
   "tts.section.timer": "定时停止",
 
+  // 自定义源多配置
+  "tts.config.add": "新增配置",
+  "tts.config.name": "配置名称",
+  "tts.config.namePlaceholder": "例如：本地语音服务",
+  "tts.config.unnamed": "未命名配置",
+  "tts.config.remove": "删除此配置",
+  "tts.config.removeConfirm": "再点一次删除",
+  "tts.config.removeHint": "同时清除该配置的音频缓存",
+
   // 引擎
   "tts.engine.native": "原生语音",
   "tts.engine.nativeDesc": "系统 TTS",
@@ -29,7 +38,7 @@ export const tts = {
   "tts.voice.default": "系统默认音色",
 
   // 批量预热
-  "tts.prewarm.book": "批量预热整本书（写入按书籍缓存）",
+  "tts.prewarm.book": "批量预热整本书（写入当前配置缓存）",
   "tts.prewarm.bookAria": "批量预热整本书",
   "tts.prewarm.running": "预热中 {text}",
 
@@ -44,7 +53,8 @@ export const tts = {
     "地址里用了 {$RATE} 时客户端原速播放；没声明则退回客户端变速（可能有变调）",
   "tts.help.postBody": "POST 的 body 以 { 或 [ 开头按 JSON 发送，否则按表单编码",
   "tts.help.audioBytes": "服务端返回音频字节（mp3 / wav / ogg）",
-  "tts.help.cache": "合成好的音频按书籍缓存（设置 → 听书缓存 可查看 / 清除）",
+  "tts.help.cache":
+    "音频按「书籍 + 配置」缓存，改地址或配置名不会重新合成（设置 → 听书缓存 可查看 / 清除）",
 
   // 定时
   "tts.timer.off": "关闭",

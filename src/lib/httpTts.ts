@@ -7,14 +7,17 @@
  *   可在占位里带参数关闭或叠加：`{$TEXT?URLencoding=0}` 不编码、
  *   `{$TEXT?URLencoding=2}` 编码两次，数字可任意（N=编码 N 次）；
  * - `{$RATE}` 占位会被替换成当前倍速数值，由服务端自行实现「变速不变调」；
- *   声明了 {$RATE} 的请求指纹含倍速（不同倍速缓存不同的音频），客户端原速播放；
+ *   声明了 {$RATE} 的缓存指纹含倍速（不同倍速缓存不同的音频），客户端原速播放；
  * - 地址与 body 中都可使用占位，按各自出现的占位规则独立替换；
  * - 服务端应直接返回音频字节（mp3/wav 等）；POST 的 body 内容类型按
  *   模板启发式判断：以 `{` 或 `[` 开头视为 JSON，其余按表单编码。
  *
  * 预热与缓存：
- * - 合成结果按「书籍 + 声源指纹 + 句子」持久化（audioCache.ts → Rust 磁盘），
- *   同书同声源下次直接读缓存，不再请求服务端；
+ * - 合成结果按「书籍 + 配置 id + 句子」持久化（audioCache.ts → Rust 磁盘），
+ *   同书同配置下次直接读缓存，不再请求服务端；配置 id 稳定，改地址 / 改配置名
+ *   都不会让缓存失效（需要重新合成时新增配置或清除缓存）；
+ * - 旧版按「方法|地址|body」指纹存的缓存，在读取未命中时用旧指纹再查一次，
+ *   命中后由 Rust 搬到该配置的目录，升级不丢已合成音频；
  * - 播放/预取都会走这里，播放时天然把后续句子预热进缓存（ttsPlayer.ts）。
  *
  * 本模块只负责“文本 → 音频字节”，WebAudio 解码/播放由 ttsPlayer/webAudio 处理。
@@ -23,6 +26,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { fetch as tauriFetch } from "@tauri-apps/plugin-http";
 import {
   currentTtsRate,
+  currentTtsConfigId,
   httpTtsBody,
   httpTtsMethod,
   httpTtsUrl,
@@ -103,24 +107,18 @@ export function httpHasRatePlaceholder(): boolean {
   return HAS_RATE.test(httpTtsUrl()) || HAS_RATE.test(httpTtsBody());
 }
 
-/** 当前声源指纹（方法 + 地址 + body，不含句子文本） */
-export function httpSourceSignature(): string {
-  return `${httpTtsMethod()}|${httpTtsUrl()}|${httpTtsBody()}`;
-}
-
 /**
- * 请求指纹：声明了 {$RATE} 时，倍速不同 → 服务端音频不同，故把倍速并入指纹；
- * 未声明时倍速只影响客户端播放，合成产物相同，指纹不带倍速。
+ * 缓存指纹：只认配置 id，不读地址 / 配置名 / body —— 同一份配置里改这些字段
+ * 仍复用已合成音频（这是多配置的核心约定）。声明了 {$RATE} 时，倍速不同 →
+ * 服务端音频不同，故把倍速并入指纹；未声明时倍速只影响客户端播放，合成产物相同。
  */
-export function httpRequestFingerprint(): string {
-  const sig = httpSourceSignature();
-  return httpHasRatePlaceholder() ? `${sig}\u0000rate=${currentTtsRate()}` : sig;
+export function httpCacheFingerprint(): string {
+  const scope = `config:${currentTtsConfigId()}`;
+  return httpHasRatePlaceholder() ? `${scope}\u0000rate=${currentTtsRate()}` : scope;
 }
 
-/** 句子缓存 key：声源/请求指纹 + 句子文本的 SHA-256 摘要（64 位 hex 前缀） */
-export async function sentenceCacheKey(text: string): Promise<string> {
-  const sig = httpRequestFingerprint();
-  const data = new TextEncoder().encode(`${sig}\u0000${text}`);
+async function digestKey(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
   const digest = await crypto.subtle.digest("SHA-256", data);
   const bytes = new Uint8Array(digest);
   let hex = "";
@@ -128,6 +126,25 @@ export async function sentenceCacheKey(text: string): Promise<string> {
     hex += bytes[i].toString(16).padStart(2, "0");
   }
   return hex;
+}
+
+/** 句子缓存 key：配置指纹 + 句子文本的 SHA-256 摘要（128 位 hex 前缀） */
+export async function sentenceCacheKey(text: string): Promise<string> {
+  return digestKey(`${httpCacheFingerprint()}\u0000${text}`);
+}
+
+/**
+ * 旧版（升级前）的缓存 key：方法|地址|body [+ 倍速] + 句子文本。
+ * 仅用于升级后的懒迁移；旧 key 无法反解，只能在读取时用旧指纹重算一次。
+ */
+export async function legacySentenceCacheKeys(text: string): Promise<string[]> {
+  const signature = `${httpTtsMethod()}|${httpTtsUrl()}|${httpTtsBody()}`;
+  const keys: string[] = [];
+  if (httpHasRatePlaceholder()) {
+    keys.push(await digestKey(`${signature}\u0000rate=${currentTtsRate()}\u0000${text}`));
+  }
+  keys.push(await digestKey(`${signature}\u0000${text}`));
+  return keys;
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -149,7 +166,7 @@ function base64ToBytes(base64: string): Uint8Array<ArrayBuffer> {
 /**
  * 请求一次自定义源（优先读本机缓存），把当前句文本合成为音频字节。
  * @param text   当前朗读句
- * @param bookId 书籍 id（用于按书籍缓存；空串/纯浏览器环境跳过磁盘缓存）
+ * @param bookId 书籍 id（缓存按「书籍 + 配置 id」存放；空串/纯浏览器环境跳过磁盘缓存）
  */
 export async function synthesizeHttpAudio(text: string, bookId?: string): Promise<SynthesizedAudio> {
   const method: HttpTtsMethod = httpTtsMethod();
@@ -162,14 +179,17 @@ export async function synthesizeHttpAudio(text: string, bookId?: string): Promis
   const started = performance.now();
   // 1) 磁盘缓存命中 → 直接用缓存字节，不再请求服务端
   const book = bookId ?? "";
+  const configId = currentTtsConfigId();
   let key = "";
-  if (book) {
+  if (book && configId) {
     key = await sentenceCacheKey(text);
-    const hit = await readTtsAudioCache(book, key);
+    const legacyKeys = (await legacySentenceCacheKeys(text)).filter((k) => k !== key);
+    const hit = await readTtsAudioCache(book, configId, key, legacyKeys);
     if (hit && hit.data) {
       log.debug(
         "自定义源合成命中磁盘缓存",
         `book=${book}`,
+        `config=${configId}`,
         `chars=${text.length}`,
         `ms=${Math.round(performance.now() - started)}`,
       );
@@ -251,9 +271,9 @@ export async function synthesizeHttpAudio(text: string, bookId?: string): Promis
   const bytes = new Uint8Array(buf);
 
   // 3) 写盘预热（失败不影响本次播放，等下一句自然覆盖）
-  if (book && key) {
+  if (book && configId && key) {
     const data64 = bytesToBase64(bytes);
-    void writeTtsAudioCache(book, key, data64, mime);
+    void writeTtsAudioCache(book, configId, key, data64, mime);
   }
 
   log.debug(

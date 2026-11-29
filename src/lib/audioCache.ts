@@ -1,8 +1,13 @@
 /**
  * 听书音频缓存（Rust 后端磁盘缓存）前端桥。
  *
- * 缓存的是一句一句合成好的音频字节（按“书籍 + 声源指纹 + 句子”寻址），
- * 由 Rust 存到应用数据目录 tts-audio/<bookId>/ 下，书籍删除/手动清理时移除。
+ * 缓存的是一句一句合成好的音频字节，按「书籍 + 配置 id + 句子」存放：
+ * Rust 写到应用数据目录 tts-audio/<bookId>/<configId>/ 下，书籍删除/手动清理
+ * 时移除。配置 id 创建后不变，所以改地址或配置名仍命中同一份缓存。
+ *
+ * 升级兼容：旧版把音频平铺在 tts-audio/<bookId>/<旧指纹 key>；读取未命中时
+ * 额外传旧 key，Rust 命中后会把文件搬到该配置目录（懒迁移），不必整盘重命名。
+ *
  * 纯浏览器 dev（非 Tauri）时全部 no-op，避免打断播放。
  */
 import { invoke, isTauri } from "@tauri-apps/api/core";
@@ -29,18 +34,35 @@ export interface TtsCacheOverview {
 
 const tauri = isTauri();
 
-/** 读取一句缓存音频（未命中或不可用返回 null） */
+/**
+ * 读取一句缓存音频（未命中或不可用返回 null）。
+ * @param legacyKeys 旧版指纹 key（升级懒迁移用）；Rust 按顺序在书籍根目录查找，
+ *                   命中后搬到 <book>/<configId>/<key>，随后按新 key 命中。
+ */
 export async function readTtsAudioCache(
   bookId: string,
+  configId: string,
   key: string,
+  legacyKeys: readonly string[] = [],
 ): Promise<CachedAudioHit | null> {
-  if (!tauri || !bookId || !key) return null;
+  if (!tauri || !bookId || !configId || !key) return null;
   try {
-    const hit = await invoke<CachedAudioHit | null>("readerx_tts_cache_get", { bookId, key });
+    const hit = await invoke<CachedAudioHit | null>("readerx_tts_cache_get", {
+      bookId,
+      configId,
+      key,
+      legacyKeys,
+    });
     return hit ?? null;
   } catch (err) {
     // 降级：读不到就当没缓存，重新合成这一句（不记音频数据）
-    log.warn("读取听书缓存失败，按未命中处理", `bookId=${bookId}`, `key=${key}`, err);
+    log.warn(
+      "读取听书缓存失败，按未命中处理",
+      `bookId=${bookId}`,
+      `configId=${configId}`,
+      `key=${key}`,
+      err,
+    );
     return null;
   }
 }
@@ -48,16 +70,23 @@ export async function readTtsAudioCache(
 /** 写入一句缓存音频（失败只记日志，不影响朗读） */
 export async function writeTtsAudioCache(
   bookId: string,
+  configId: string,
   key: string,
   data: string,
   mime: string,
 ): Promise<void> {
-  if (!tauri || !bookId || !key) return;
+  if (!tauri || !bookId || !configId || !key) return;
   try {
-    await invoke("readerx_tts_cache_put", { bookId, key, data, mime });
+    await invoke("readerx_tts_cache_put", { bookId, configId, key, data, mime });
   } catch (err) {
     // 降级：这次没存下来，下次播放这句还得重新合成（不记音频数据）
-    log.warn("写入听书缓存失败", `bookId=${bookId}`, `key=${key}`, err);
+    log.warn(
+      "写入听书缓存失败",
+      `bookId=${bookId}`,
+      `configId=${configId}`,
+      `key=${key}`,
+      err,
+    );
   }
 }
 
@@ -99,5 +128,16 @@ export async function clearTtsAudioCache(bookId?: string): Promise<void> {
       bookId ? `bookId=${bookId}` : "范围=全部书籍",
       err,
     );
+  }
+}
+
+/** 清除某份自定义源配置在所有书籍下的音频（删除配置时调用） */
+export async function clearTtsConfigAudioCache(configId: string): Promise<void> {
+  if (!tauri || !configId) return;
+  try {
+    await invoke("readerx_tts_cache_clear_config", { configId });
+  } catch (err) {
+    // 降级：配置已删除，残留文件会在额度收敛或清空缓存时被处理
+    log.warn("清理配置听书缓存失败", `configId=${configId}`, err);
   }
 }

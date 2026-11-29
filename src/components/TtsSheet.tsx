@@ -1,5 +1,6 @@
 /**
- * 听书设置底部抽屉：引擎（原生系统语音 / 自定义 HTTP 源）、音色、倍速、定时。
+ * 听书设置底部抽屉：引擎（原生系统语音 / 自定义 HTTP 源）、自定义源多配置、
+ * 音色、倍速、定时。
  *
  * 自定义源填写说明（帮助）：
  * - 地址/body 里的 {$TEXT} 会被替换成当前句文本，默认做一次 URL 编码；
@@ -8,10 +9,18 @@
  * - 服务端应返回音频字节（mp3 / wav / ogg 等）。
  */
 import { Drawer } from "./Drawer";
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { TtsEngine, HttpTtsMethod } from "../lib/ttsSettings";
 import type { TtsTimerMode } from "../lib/ttsPlayer";
-import { TTS_RATES } from "../lib/ttsSettings";
+import {
+  TTS_CONFIG_NAME_MAX,
+  TTS_RATES,
+  addTtsConfig,
+  currentTtsConfig,
+  renameTtsConfig,
+  removeTtsConfig,
+  ttsConfigs,
+} from "../lib/ttsSettings";
 import {
   ensureNativeVoicesLoaded,
   nativeVoicesState,
@@ -27,14 +36,17 @@ import {
   setHttpTtsMethod,
   setHttpTtsUrl,
 } from "../lib/ttsSettings";
+import { clearTtsConfigAudioCache } from "../lib/audioCache";
 import { t, type MessageKey } from "../lib/i18n";
-import { CheckIcon, CloseIcon, HeadphonesIcon, TimerIcon } from "./icons";
+import { CheckIcon, CloseIcon, HeadphonesIcon, PlusIcon, TimerIcon, TrashIcon } from "./icons";
 import { ToggleSwitch } from "./ToggleSwitch";
 import { ScrollArea } from "./ScrollArea";
 
 export interface TtsSheetProps {
   open: boolean;
   engine: () => TtsEngine;
+  /** 当前自定义源配置 id（多配置高亮） */
+  configId: () => string;
   rate: () => number;
   voiceId: () => string;
   timerMode: () => TtsTimerMode;
@@ -42,6 +54,8 @@ export interface TtsSheetProps {
   timerFinishChapter: () => boolean;
   timerRemainSec: () => number | null;
   onEngine: (engine: TtsEngine) => void;
+  /** 切换自定义源配置（播放器按新配置重读当前句） */
+  onConfig: (configId: string) => void;
   onRate: (rate: number) => void;
   onVoice: (voiceId: string) => void;
   onTimer: (mode: TtsTimerMode, minutes?: number) => void;
@@ -96,6 +110,31 @@ export function TtsSheet(props: TtsSheetProps) {
   });
 
   const isNative = () => props.engine() === "native";
+
+  // 删除配置前的二次确认（3 秒内再点一次才真删）
+  const [deleteConfirmId, setDeleteConfirmId] = createSignal<string | null>(null);
+  let deleteConfirmTimer: number | undefined;
+  onCleanup(() => window.clearTimeout(deleteConfirmTimer));
+
+  function addConfig() {
+    const id = addTtsConfig();
+    props.onConfig(id);
+  }
+
+  function deleteConfig(id: string) {
+    if (deleteConfirmId() !== id) {
+      setDeleteConfirmId(id);
+      window.clearTimeout(deleteConfirmTimer);
+      deleteConfirmTimer = window.setTimeout(() => setDeleteConfirmId(null), 3000);
+      return;
+    }
+    window.clearTimeout(deleteConfirmTimer);
+    setDeleteConfirmId(null);
+    const next = removeTtsConfig(id);
+    if (next) props.onConfig(next);
+    // 删除配置时把它在所有书籍下的合成音频一并清掉，避免留下取不回的缓存
+    void clearTtsConfigAudioCache(id);
+  }
 
   const voiceItems = createMemo(() =>
     nativeVoiceList().map((v) => ({ id: v.id, label: v.name, desc: v.language })),
@@ -229,7 +268,59 @@ export function TtsSheet(props: TtsSheetProps) {
           {/* 自定义 HTTP 源 */}
           <Show when={!isNative()}>
             <SectionTitle text={t("tts.section.httpConfig")} />
+            {/* 多配置：每份配置有稳定 id，缓存按 id 存放 */}
+            <div class="grid grid-cols-2 gap-2 px-3 pb-2">
+              <For each={ttsConfigs()}>
+                {(config) => {
+                  const active = () => props.configId() === config.id;
+                  const label = () => config.name.trim() || t("tts.config.unnamed");
+                  return (
+                    <button
+                      class="flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-[9px] text-left transition-colors"
+                      classList={{
+                        "border-accent bg-accent-weak": active(),
+                        "border-border": !active(),
+                      }}
+                      aria-pressed={active()}
+                      title={label()}
+                      onClick={() => props.onConfig(config.id)}
+                    >
+                      <span
+                        classList={{ "text-accent": active(), "text-text-2": !active() }}
+                        class="truncate text-[13px] font-semibold leading-tight"
+                      >
+                        {label()}
+                      </span>
+                      <span class="ml-auto flex-none">
+                        <Show when={active()}>
+                          <CheckIcon size={16} class="text-accent" />
+                        </Show>
+                      </span>
+                    </button>
+                  );
+                }}
+              </For>
+            </div>
+            <button
+              type="button"
+              class="mx-3 mb-3 flex w-[calc(100%-24px)] cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-dashed border-border py-2 text-[12.5px] font-semibold text-text-2 transition-colors active:bg-surface-2"
+              onClick={addConfig}
+            >
+              <PlusIcon size={15} />
+              {t("tts.config.add")}
+            </button>
             <div class="flex flex-col gap-2 px-3 pb-2">
+              <label class="flex flex-col gap-1">
+                <span class="text-[11px] text-text-3">{t("tts.config.name")}</span>
+                <input
+                  class={inputBase}
+                  maxLength={TTS_CONFIG_NAME_MAX}
+                  spellcheck={false}
+                  placeholder={t("tts.config.namePlaceholder")}
+                  value={currentTtsConfig().name}
+                  onInput={(e) => renameTtsConfig(currentTtsConfig().id, e.currentTarget.value)}
+                />
+              </label>
               <div class="flex overflow-hidden rounded-lg border border-border">
                 <button
                   class="flex-1 cursor-pointer py-[7px] text-[13px] transition-colors"
@@ -269,6 +360,23 @@ export function TtsSheet(props: TtsSheetProps) {
                   value={httpTtsBody()}
                   onInput={(e) => setHttpTtsBody(e.currentTarget.value)}
                 />
+              </Show>
+              <Show when={ttsConfigs().length > 1}>
+                <div class="flex flex-col gap-1 pt-1">
+                  <button
+                    type="button"
+                    class="flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-danger/40 bg-danger-weak py-[7px] text-[12px] font-semibold text-danger transition-[scale] duration-100 active:scale-[0.98]"
+                    onClick={() => deleteConfig(currentTtsConfig().id)}
+                  >
+                    <TrashIcon size={14} />
+                    {deleteConfirmId() === currentTtsConfig().id
+                      ? t("tts.config.removeConfirm")
+                      : t("tts.config.remove")}
+                  </button>
+                  <span class="text-[10.5px] leading-snug text-text-3">
+                    {t("tts.config.removeHint")}
+                  </span>
+                </div>
               </Show>
             </div>
             <div class="px-3 pb-2">

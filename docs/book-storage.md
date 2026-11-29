@@ -16,7 +16,7 @@ command 访问，数据形状和同步协议不变。
 | 文本替换 / 分章规则 | SQLite `rules`，按集合 key 和顺序逐项保存 |
 | 偏好、阅读时长等其他状态 | 原有 `state/<key>.json` |
 | 书源与登录态 | 原有 `book_sources/`、`source_sessions/` |
-| TTS 缓存 | 原有 `tts-audio/<book_id>/` |
+| TTS 缓存 | 原有 `tts-audio/<book_id>/<config_id>/`；旧版平铺文件在读取时懒迁移 |
 | 章节插图 / PDF 页面图的字节 | 原有 `images/`；数据库只存引用名 |
 
 元信息和章内结构以 JSON 列保留现有字段形状，但数据库按书 / 章分别存行。

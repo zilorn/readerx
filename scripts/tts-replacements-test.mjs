@@ -38,9 +38,10 @@ const mocks = {
   "./hanConvert": { hanVersion: () => 0 },
   "./errorReport": { describeError: String },
   "./audioCache": {
-    readTtsAudioCache: async (bookId, key) => disk.get(`${bookId}:${key}`) ?? null,
-    writeTtsAudioCache: async (bookId, key, data, mime) => {
-      disk.set(`${bookId}:${key}`, { data, mime });
+    readTtsAudioCache: async (bookId, configId, key) =>
+      disk.get(`${bookId}:${configId}:${key}`) ?? null,
+    writeTtsAudioCache: async (bookId, configId, key, data, mime) => {
+      disk.set(`${bookId}:${configId}:${key}`, { data, mime });
     },
   },
   "./ttsEngine": {

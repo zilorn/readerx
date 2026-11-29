@@ -155,9 +155,9 @@ export const settings = {
   "settings.ttsCache.limitTitle": "每本书额度",
   "settings.ttsCache.unlimited": "不限",
   "settings.ttsCache.segments": "{count} 段",
-  "settings.ttsCache.limitNote": "额度是每本书各自的上限，写满后写入新音频会淘汰最旧的；选「不限」则一直保留",
+  "settings.ttsCache.limitNote": "额度是每本书各自的上限（各配置合计），写满后写入新音频会淘汰最旧的；选「不限」则一直保留",
   "settings.ttsCache.booksTitle": "缓存书籍",
-  "settings.ttsCache.booksDesc": "自定义源合成好的音频按书籍保存在本机，同一本书、同一声源再次朗读时直接使用缓存；删除书籍时缓存会自动清理",
+  "settings.ttsCache.booksDesc": "自定义源合成好的音频按「书籍 + 配置」保存在本机，改地址或配置名后仍沿用缓存；删除书籍或配置时对应缓存会自动清理",
   "settings.ttsCache.empty": "暂无听书缓存",
   "settings.ttsCache.bookUsage": "{count} 段 · {size}",
   /** 「已用 / 上限」形式：段数随上限读，故不用 {count}，英语也不配 _one / _other */
