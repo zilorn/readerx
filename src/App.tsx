@@ -18,6 +18,7 @@ import {
 } from "./lib/groups";
 import { isDesktopShell, isDesktopPlatform } from "./lib/platform";
 import { attachSyncNavigator } from "./lib/sync";
+import { installOpenWithImport } from "./lib/openWith";
 import { t } from "./lib/i18n";
 import { setTtsDecodeGuideOpen, ttsDecodeGuideOpen } from "./lib/ttsSession";
 
@@ -69,6 +70,11 @@ const AppShell: Component<RouteSectionProps> = (props) => {
   // 这里把导航能力交给同步模块（见 lib/sync.ts 的 attachSyncNavigator）
   const navigate = useNavigate();
   onMount(() => attachSyncNavigator((path) => navigate(path)));
+  // Android「打开方式」：接收外部应用交来的文件并导入 / 打开
+  onMount(() => {
+    const dispose = installOpenWithImport((path) => navigate(path));
+    onCleanup(dispose);
+  });
 
   return (
     <div class="flex h-dvh flex-col overflow-hidden bg-bg">

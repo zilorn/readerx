@@ -11,6 +11,11 @@ import {
   type BookDraft,
 } from "../lib/books";
 import { pickBookFile } from "../lib/backend";
+import {
+  BOOK_FILE_ACCEPT,
+  bookFormatNameList,
+  supportedBookExtensions,
+} from "../lib/bookFormats";
 import { isDesktopShell } from "../lib/platform";
 import type { BookMeta, LocalBook } from "../lib/booksTypes";
 import {
@@ -175,7 +180,7 @@ export function ImportButton(props: ImportButtonProps) {
   async function pickAndImport(): Promise<void> {
     if (busy()) return;
     try {
-      const picked = await pickBookFile();
+      const picked = await pickBookFile(supportedBookExtensions());
       // 用户取消：什么都不做
       if (!picked) return;
       const file = new File([base64ToBytes(picked.dataBase64)], picked.fileName);
@@ -199,7 +204,7 @@ export function ImportButton(props: ImportButtonProps) {
         ref={input}
         class="sr-only"
         type="file"
-        accept=".txt,.epub,.equb,.mobi,.pdf,application/x-mobipocket-ebook,text/plain,application/epub+zip,application/pdf"
+        accept={BOOK_FILE_ACCEPT}
         aria-hidden="true"
         tabindex={-1}
         onChange={(event) => {
@@ -241,7 +246,9 @@ export function ImportButton(props: ImportButtonProps) {
               <MenuRow
                 icon={<FileTextIcon size={19} />}
                 label={t("shelf.import.local")}
-                desc={t("shelf.import.localDesc")}
+                desc={t("shelf.import.localDesc", {
+                  formats: bookFormatNameList(),
+                })}
                 onClick={openLocalPicker}
               />
               <MenuRow

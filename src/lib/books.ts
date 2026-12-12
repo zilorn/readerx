@@ -36,6 +36,12 @@ import type {
   LocalBook,
   LocalBookChapter,
 } from "./booksTypes";
+import {
+  bookFormatExtensionList,
+  formatOfFileName,
+  stripBookFileExtension,
+  type LocalBookFormat,
+} from "./bookFormats";
 // 只取类型：PDF 解析器（pdf.js + worker）仍然只在真正导入 PDF 时动态载入
 import type { ParsedPdf } from "./pdf";
 import {
@@ -52,6 +58,9 @@ import { ensureShelfEntry } from "./store";
 import { clearAllBookmarks, removeBookmarksForBook } from "./bookmarks";
 import { createLogger } from "./logger";
 import { t } from "./i18n";
+
+// 保留既有导入出口（外部仍可按 books.detectBookFormat 使用；实现已迁到格式注册表）
+export { detectBookFormat } from "./bookFormats";
 
 /** 本地书库的日志出口：导入 / 删除 / 清空 / 按需取正文都要能从日志还原 */
 const log = createLogger("books");
@@ -475,19 +484,8 @@ function decodeTxtBytes(bytes: Uint8Array): string {
   }
 }
 
-export function detectBookFormat(fileName: string): BookFormat | null {
-  const lower = fileName.toLowerCase();
-  if (lower.endsWith(".txt")) return "txt";
-  if (lower.endsWith(".epub") || lower.endsWith(".equb")) return "epub";
-  if (lower.endsWith(".mobi")) return "mobi";
-  if (lower.endsWith(".pdf")) return "pdf";
-  return null;
-}
-
 function titleFromFileName(fileName: string): string {
-  const name = fileName
-    .replace(/\.(txt|epub|equb|mobi|pdf)$/i, "")
-    .trim();
+  const name = stripBookFileExtension(fileName).trim();
   return name || "未命名书籍";
 }
 
@@ -993,26 +991,45 @@ export async function replaceBookContent(
  * 解析本地书文件为待导入草稿（不落库）。
  * 供「先解析 → 检测同名 → 再决定新增/重新导入」的流程使用。
  */
-export async function parseBookFile(file: File): Promise<BookDraft> {
+const FILE_PARSERS: Record<
+  LocalBookFormat,
+  (file: File) => Promise<BookDraft>
+> = {
+  txt: (file) => parseTxtFile(file, { kind: "auto" }),
+  epub: (file) => parseEpubFileDraft(file),
+  mobi: (file) => parseMobiFileDraft(file),
+  pdf: (file) => parsePdfFileDraft(file),
+};
+
+export async function parseBookFile(
+  file: File,
+  formatOverride?: LocalBookFormat,
+): Promise<BookDraft> {
   const started = performance.now();
-  const format = detectBookFormat(file.name);
+  // Android 提供方偶尔不给带上扩展名的显示名，调用方可在按 MIME 识别后显式传入格式
+  const formatId = formatOverride ?? formatOfFileName(file.name)?.id ?? null;
   log.info(
     "开始导入本地书",
     `file=${file.name}`,
     `bytes=${file.size}`,
-    `format=${format ?? "不支持"}`,
+    `format=${formatId ?? "不支持"}`,
   );
   try {
-    if (!format) throw new Error(t("shelf.import.errorUnsupported"));
-    if (format === "txt") return await parseTxtFile(file, { kind: "auto" });
-    if (format === "mobi") return await parseMobiFileDraft(file);
-    if (format === "pdf") return await parsePdfFileDraft(file);
-    return await parseEpubFileDraft(file);
+    if (!formatId) {
+      throw new Error(
+        t("shelf.import.errorUnsupported", {
+          formats: bookFormatExtensionList(),
+        }),
+      );
+    }
+    // 格式分发只认注册表 + 解析表：新增格式不需要再改调用方（ImportButton / WebDAV /
+    // Android 打开方式共用同一条路径）
+    return await FILE_PARSERS[formatId](file);
   } catch (err) {
     log.error(
       "导入本地书失败",
       `file=${file.name}`,
-      `format=${format ?? "不支持"}`,
+      `format=${formatId ?? "不支持"}`,
       `ms=${Math.round(performance.now() - started)}`,
       err,
     );
