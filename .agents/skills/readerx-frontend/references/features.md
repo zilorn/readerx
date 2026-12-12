@@ -18,7 +18,8 @@
 - 最后一章最后一屏之后再翻一次进入虚拟完结页，只展示「本书已读完」。完结页不进入分页结果，不改阅读进度的字符偏移；页码仍停在进入前的正文屏，回翻回到该屏。双页一次翻一屏，完结页占整屏。再向前翻页停住。滚动模式在最后一章正文后附同一句说明，与正文隔开一段空白。自动翻页先进入完结页，下一次到书末再停止。字号或页数变化时留在完结页，并把底下的页码夹到新的最后一屏。回归运行 `node scripts/reader-book-end-test.mjs`。
 - 分页翻页只挂载当前与前后相邻屏，`Reader.tsx` 的 `mountedSpreads` / `renderPagedSpread` 按屏首和分页结果的页数组复用 DOM；目标屏在折页中直接显示，落页仅切换可见性与当前屏引用，不重挂已加载图片。`readerPageTurn.ts` 只克隆当前纸面，目标屏不能再克隆；每屏须有不透明的主题纸张底色，预览屏层级高于当前屏，防止折页揭开处两屏正文叠显。分页图使用 eager / sync，滚动图保持 lazy / async。选区与书签闪亮查询限定当前屏，避免命中相邻屏。运行 `node scripts/reader-page-turn-test.mjs` 验证复用、单双页、窗口释放、打断/回弹和跨章取消；原生 `readerx-img` 协议的瞬时显示仍需在设备上观察。
 - 分页始终按单页列宽排版；宽屏双页是相邻两页组成一屏，跳页、书签定位与翻页需沿用 spreadStart 对齐屏首。滚动模式仍为单栏；不能用双页整块宽度传给单页排版器。
-- 章首页回翻以目标章节 cid 保留末页请求，等待正文与分页；正文或译文状态刷新不能用临时章首的字符恢复目标覆盖它。目录或工具栏改跳其它章即取消；工具栏上一章仍从章首开始。运行 `node scripts/reader-chapter-boundary-test.mjs` 验证译文开关、异步正文、单双页、动画与跨章往返/取消。
+- 章首页回翻以目标章节 cid 保留末页请求，等待正文与分页；正文或译文状态刷新不能用临时章首的字符恢复目标覆盖它。目录或工具栏改跳其它章即取消；工具栏上一章仍从章首开始。运行 `node scripts/reader-chapter-boundary-test.mjs` 验证译文开关、异步正文、单双页、动画、快速连点不跨多章与跨章往返/取消。
+- 跨章翻页有就绪门闩：`contentPendingGate` 在分页结果未就绪时立即为真（不再等 150ms 加载提示），`turnPage` / `userFlip` 以及滚动模式的音量键、上一章 / 下一章按钮都按当前章是否就绪拦截；目标章没排好时连点只停在当前章。当前章分页就绪且翻页停稳 600ms 后，阅读页在后台预排版相邻章节（先下一章再上一章），结果按正文 / 作者 / 版式 / 图片尺寸指纹缓存于 `src/lib/readerChapterPagination.ts`；翻页、换章、重排会取消预排版，离开阅读页清空缓存。回归运行 `node scripts/reader-chapter-preload-test.mjs` 与 `node scripts/reader-chapter-pagination-cache-test.mjs`。
 - 阅读进度使用稳定 chapterCid 与章节镜像字符偏移，查看 src/lib/progress.ts；字号、窗口宽度或排版变化不能把页码当持久化位置。
 - 进度累计字符缓存仅按书籍对象 WeakMap 保存，不强引用整书；正文更新与显示副本沿用新对象独立统计。缓存改动运行 `node --expose-gc scripts/progress-cache-test.mjs`，验证同 ID 内容隔离与对象回收。
 - 分页 / 滚动切换需在正文 DOM 更新前捕获字符位置并设置 resumeTarget，滚动转分页采样旧视口以补上未执行的滚动帧；恢复落定前不提交新视图的位置。切换时序回归运行 `node scripts/reader-position-transition-test.mjs`（Solid 浏览器运行时，覆盖单双页、未提交滚动、章首与连续切换）。

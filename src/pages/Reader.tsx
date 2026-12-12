@@ -154,7 +154,6 @@ import {
   headingStyle,
   paragraphStyle,
   readingBaseStyle,
-  startChapterPagination,
   titleAuthorStyle,
   titleTextStyle,
   titleWrapperStyle,
@@ -167,6 +166,10 @@ import {
   type ReaderInlineImage,
   splitParagraphPieces,
 } from "../lib/pagination";
+import {
+  clearChapterPaginationCache,
+  startCachedChapterPagination,
+} from "../lib/readerChapterPagination";
 import {
   currentAutoPageInterval,
   currentFontSize,
@@ -237,6 +240,8 @@ const PAD_BOTTOM_SCROLL = 28; // 滚动底部留白
 const PAGED_BUSY_DELAY_MS = 150; // 分页排版超过该时长才盖“正在加载”（普通章节不闪烁）
 const SCROLL_FIRST_BLOCKS = 160; // 滚动模式首片挂载的正文单元数（先出首屏，避免空首帧）
 const SCROLL_APPEND_BLOCKS = 240; // 滚动模式之后每帧追加的正文单元数
+// 相邻章节预排版：翻页停稳后等这么久再在后台排版，避免和连续翻页争主线程
+const ADJACENT_PRELOAD_DELAY_MS = 600;
 // 在线书：排版前最多等本章图片多久（超时先按占位排版，图片到位后再排一次）
 const IMAGE_GATE_TIMEOUT_MS = 8_000;
 /** 图片解码并发上限：只有「尺寸未知但地址可用」的图（老 data URL / SVG）才进退回解码，
@@ -371,6 +376,54 @@ function readerImageSource(
   const file = chapterImageUrl(current);
   if (file) return file;
   return src && src.startsWith("data:") ? src : null;
+}
+
+/**
+ * 按阅读排版的口径收集一章图片尺寸（只查已下载的本地副本，不发起网络请求）：
+ * 在线图还没下载 / 下载失败记为 null（排版按占位框），与阅读路径的尺寸表一致。
+ * 当前章分页与相邻章节预排版共用本函数，保证两边算出的缓存键可以对齐。
+ */
+async function buildChapterImageSizes(
+  units: readonly ReaderBlock[],
+): Promise<Map<string, { w: number; h: number } | null>> {
+  const imageRefs = units.flatMap((unit) => unitImages(unit));
+  const sizes = new Map<string, { w: number; h: number } | null>();
+  if (imageRefs.length === 0) return sizes;
+  // 图片状态是响应式的：分页效果内调用时不能把它变成依赖（否则任意图片落盘都会整章重排）
+  const localOf = (image: { src: string; remote?: string; local?: string }): string =>
+    untrack(() => chapterImageLocal(readerImageRemote(image.src, image.remote) ?? "")) ||
+    image.local ||
+    "";
+  await ensureImageSizes(imageRefs.map(localOf).filter(Boolean));
+  const decodes: Array<() => Promise<void>> = [];
+  for (const image of imageRefs) {
+    const local = localOf(image);
+    // 键必须与分页侧（chapterUnits 出来的单元）算得一致：优先网络地址
+    const key = readerImageKey({
+      src: image.src,
+      ...(image.remote ? { remote: image.remote } : {}),
+      ...(local ? { local } : {}),
+    });
+    const cached = cachedImageSize(local);
+    if (cached && cached.w > 0 && cached.h > 0) {
+      sizes.set(key, { w: cached.w, h: cached.h });
+      continue;
+    }
+    const renderable =
+      chapterImageUrl(local) ?? (image.src.startsWith("data:") ? image.src : null);
+    if (!renderable) {
+      // 还没下载成功 / 下载失败：按占位高度排版，图片到位后由 imageLayoutTick 重排
+      sizes.set(key, null);
+      continue;
+    }
+    decodes.push(async () => {
+      sizes.set(key, await decodeImageSize(renderable));
+    });
+  }
+  if (decodes.length > 0) {
+    await runWithLimit(decodes, IMAGE_DECODE_CONCURRENCY);
+  }
+  return sizes;
 }
 
 /** 两本书的目录（cid 序列）是否一致：正文回写替换整书对象时目录不变 */
@@ -2100,7 +2153,7 @@ export default function ReaderPage() {
         const local = chapterImageLocal(readerImageRemote(image.src, image.remote) ?? "") || image.local || "";
         sizes.set(readerImageKey({ ...image, local }), cachedImageSize(local) ?? null);
       }
-      result = await startChapterPagination(source, chapterAuthor(), geo, sizes).promise;
+      result = await startCachedChapterPagination(source, chapterAuthor(), geo, sizes).promise;
     }
     if (!result) return [];
     ttsPageCache = { source, geometry: geometryKey, result };
@@ -2467,7 +2520,7 @@ export default function ReaderPage() {
     }
     setPagedBusy(false);
   }
-  let paginateTask: ReturnType<typeof startChapterPagination> | null = null;
+  let paginateTask: ReturnType<typeof startCachedChapterPagination> | null = null;
   createEffect(() => {
     const mode = isPaged();
     // 依赖“内容等价视图”而非整本对象：下载其它章节的正文回写不会使本引用变化，
@@ -2495,7 +2548,6 @@ export default function ReaderPage() {
     const author = chapterAuthor();
     armPagedBusy();
     void (async () => {
-      const sizes = new Map<string, { w: number; h: number } | null>();
       // 本章全部图片：整行图（img 块）与段内图（p 块锚点）一视同仁 ——
       // 段内图同样参与排版，缺尺寸就不排。
       const imageRefs = units().flatMap((unit) => unitImages(unit));
@@ -2524,41 +2576,9 @@ export default function ReaderPage() {
       // 位图内存，直接闪退）。已下载的在线图由 Rust 读文件头给出尺寸（本次下载结果
       // 已带；老数据在这里按文件名批量补一次），只有「尺寸未知但地址可用」的图
       // （老 data URL / SVG 等）才退回解码，且限量并发。
-      const localOf = (image: { src: string; remote?: string; local?: string }): string =>
-        untrack(() => chapterImageLocal(readerImageRemote(image.src, image.remote) ?? "")) ||
-        image.local ||
-        "";
-      await ensureImageSizes(imageRefs.map(localOf).filter(Boolean));
-      const decodes: Array<() => Promise<void>> = [];
-      for (const image of imageRefs) {
-        const local = localOf(image);
-        // 键必须与分页侧（chapterUnits 出来的单元）算得一致：优先网络地址
-        const key = readerImageKey({
-          src: image.src,
-          ...(image.remote ? { remote: image.remote } : {}),
-          ...(local ? { local } : {}),
-        });
-        const cached = cachedImageSize(local);
-        if (cached && cached.w > 0 && cached.h > 0) {
-          sizes.set(key, { w: cached.w, h: cached.h });
-          continue;
-        }
-        const renderable =
-          chapterImageUrl(local) ?? (image.src.startsWith("data:") ? image.src : null);
-        if (!renderable) {
-          // 还没下载成功 / 下载失败：按占位高度排版，图片到位后由 imageLayoutTick 重排
-          sizes.set(key, null);
-          continue;
-        }
-        decodes.push(async () => {
-          sizes.set(key, await decodeImageSize(renderable));
-        });
-      }
-      if (decodes.length > 0) {
-        await runWithLimit(decodes, IMAGE_DECODE_CONCURRENCY);
-      }
+      const sizes = await buildChapterImageSizes(units());
       if (dropped || !isPaged() || pageSource() !== src) return;
-      const task = startChapterPagination(src, author, geo, sizes);
+      const task = startCachedChapterPagination(src, author, geo, sizes);
       paginateTask = task;
       const result = await task.promise;
       if (paginateTask === task) paginateTask = null;
@@ -2595,6 +2615,108 @@ export default function ReaderPage() {
     const clamped = Math.min(Math.max(0, Math.round(page)), total - 1);
     return spreadStart(clamped, pageColumns());
   }
+
+  // -------------------------------------------------------------------
+  // 相邻章节预排版（跨章翻页预加载）
+  //
+  // 跨章时新章要先完成整章分页才出页，大章节会短暂停留在「正在加载」。
+  // 当前章分页就绪、翻页停稳后，在后台按同一版式先把下一章 / 上一章排好；
+  // 走的是同一套图片尺寸与缓存（lib/readerChapterPagination），读到这一章时
+  // 直接命中分页结果，不必再等排版。翻页 / 换章 / 重排会取消进行中的预排版，
+  // 不让后台工作与手上的翻页争主线程。
+  // -------------------------------------------------------------------
+  let adjacentPreloadTimer: number | undefined;
+  let adjacentPreloadTask: ReturnType<typeof startCachedChapterPagination> | null = null;
+  let adjacentPreloadToken = 0;
+
+  function cancelAdjacentPreload(): void {
+    adjacentPreloadToken++;
+    if (adjacentPreloadTimer !== undefined) {
+      window.clearTimeout(adjacentPreloadTimer);
+      adjacentPreloadTimer = undefined;
+    }
+    adjacentPreloadTask?.cancel();
+    adjacentPreloadTask = null;
+  }
+  onCleanup(() => {
+    cancelAdjacentPreload();
+    // 分页结果含整章文本：离开阅读页就释放，不跨书常驻
+    clearChapterPaginationCache();
+  });
+
+  /** 依次预排版「下一章 → 上一章」；token 变化（翻页 / 换章 / 重排）立即停止 */
+  async function preloadAdjacentChapters(
+    currentBook: LocalBook,
+    center: number,
+    geo: PaginateLayout,
+    author: string | null,
+    token: number,
+  ): Promise<void> {
+    for (const index of [center + 1, center - 1]) {
+      if (token !== adjacentPreloadToken) return;
+      const target = currentBook.chapters[index];
+      if (!target || !chapterHasContent(target)) continue;
+      const units = chapterUnits(target);
+      if (units.length === 0) continue;
+      const started = performance.now();
+      const sizes = await buildChapterImageSizes(units);
+      if (token !== adjacentPreloadToken) return;
+      const task = startCachedChapterPagination(target, author, geo, sizes);
+      adjacentPreloadTask = task;
+      const result = await task.promise;
+      if (adjacentPreloadTask === task) adjacentPreloadTask = null;
+      if (token !== adjacentPreloadToken) return;
+      log.debug(
+        "相邻章节预排版完成",
+        `book=${currentBook.id}`,
+        `chapter=${index}`,
+        `current=${center}`,
+        `pages=${result?.pages.length ?? 0}`,
+        `ms=${Math.round(performance.now() - started)}`,
+      );
+    }
+  }
+
+  createEffect(
+    on(
+      [
+        contentLoad,
+        isPaged,
+        chapterCid,
+        pageIdx,
+        paged,
+        layout,
+        renderBook,
+        imageLayoutTick,
+        remoteMissing,
+        remoteReloading,
+      ],
+      () => {
+        cancelAdjacentPreload();
+        if (
+          contentLoad() !== "ready" ||
+          !isPaged() ||
+          !paged() ||
+          totalPages() <= 0 ||
+          remoteMissing() ||
+          remoteReloading()
+        ) {
+          return;
+        }
+        const currentBook = renderBook();
+        const geo = layout();
+        if (!currentBook || !geo) return;
+        const token = adjacentPreloadToken;
+        const center = chapterIdx();
+        const author = chapterAuthor();
+        adjacentPreloadTimer = window.setTimeout(() => {
+          adjacentPreloadTimer = undefined;
+          void preloadAdjacentChapters(currentBook, center, geo, author, token);
+        }, ADJACENT_PRELOAD_DELAY_MS);
+      },
+      { defer: true },
+    ),
+  );
 
   /** 只保留当前屏和前后相邻屏；<For> 按屏首复用整屏 DOM，预览落页不重挂图片。 */
   const mountedSpreads = createMemo(() => {
@@ -2727,8 +2849,20 @@ export default function ReaderPage() {
    */
   const contentPendingGate = createMemo(() => {
     if (remoteMissing() || remoteBodyEmpty()) return true;
-    if (isPaged()) return pagedBusy() && !paged();
+    // 分页未就绪立即上闩（不等 150ms 的加载提示计时）：跨章翻页后新章还没排好时，
+    // 后续快速点击必须被吞掉，否则会沿着「末页 → 下一章」一路跳到好几章之后。
+    if (isPaged()) return !paged() || totalPages() <= 0;
     return scrollResumePending();
+  });
+
+  /**
+   * 当前章是否已经完整就绪到可以继续跨章：分页模式看分页结果，滚动模式看正文分片
+   * 是否已全部挂出。上一章 / 下一章按钮与滚动模式的音量键跨章都读它 ——
+   * 目标章还没出来时连点只停在当前章，不会一鼓作气跳过好几章。
+   */
+  const adjacentChapterReady = createMemo(() => {
+    if (remoteMissing() || remoteReloading()) return false;
+    return isPaged() ? !!paged() && totalPages() > 0 : scrollShown() >= units().length;
   });
 
   /** 提示可见条件：有未决原位置，且没有菜单/抽屉/搜索/加载等界面盖住阅读区 */
@@ -3330,6 +3464,9 @@ export default function ReaderPage() {
   /** 左右翻页（含章节边界衔接与全书完结页）；双页模式一次翻一屏（两页）。返回是否发生了位移 */
   function turnPage(dir: 1 | -1): boolean {
     if (!isPaged()) return false;
+    // 门闩：本章正文 / 分页未就绪时不翻页。键盘、音量键与自动翻页也必须走这道闸 ——
+    // 指针手势的检查只在事件入口，挡不住「上一章还没排好又接着连点」的跨章累加。
+    if (contentPendingGate() || remoteReloading()) return false;
     const total = totalPages();
     const idx = snapPage(pageIdx());
     const step = pageColumns();
@@ -3388,6 +3525,8 @@ export default function ReaderPage() {
 
   /** 点按、键盘和音量键与横滑共用纸张翻页。 */
   function userFlip(dir: 1 | -1): void {
+    // 正文未就绪 / 正在重载本章：不启动新的翻页动画（键盘与自动翻页也必须经过这里）
+    if (contentPendingGate() || remoteReloading()) return;
     if (pageTurn.active() && !pageTurn.interrupt()) return;
     if (beginPageDrag(dir)) {
       pageTurn.finish(true, () => {
@@ -4234,7 +4373,7 @@ export default function ReaderPage() {
     position: () => [chapterIdx(), pageIdx(), autoPageScrollTick(), layout(), isPaged()],
     ready: () => readerBodyAvailable() && !ttsActive() && searchSession() === null &&
       contentLoad() === "ready" && location.pathname === `/book/${encodeURIComponent(bookId())}` &&
-      (isPaged() ? !pagedBusy() && totalPages() > 0 : scrollShown() >= units().length),
+      (isPaged() ? !!paged() && totalPages() > 0 : scrollShown() >= units().length),
     advance: () => {
       // 手指仍在正文上或纸张正在翻动时等待，避免打断拖动和长按。
       if (gestureStart || pageTurn.active() || hasActiveTextSelection()) return true;
@@ -4313,8 +4452,10 @@ export default function ReaderPage() {
       cancelFollowIfActive();
       const max = Math.max(0, root.scrollHeight - root.clientHeight);
       if (dir > 0 && root.scrollTop >= max - 1) {
-        goToChapter(chapterIdx() + 1, true);
+        // 本章分片还没挂完时不跨章：连续按键不会跳过尚未显示的内容
+        if (adjacentChapterReady()) goToChapter(chapterIdx() + 1, true);
       } else if (dir < 0 && root.scrollTop <= 1 && !isFirstChapter()) {
+        if (!adjacentChapterReady()) return;
         const previous = renderBook()?.chapters[chapterIdx() - 1];
         if (!previous) return;
         goToChapter(chapterIdx() - 1, true);
@@ -4983,6 +5124,8 @@ export default function ReaderPage() {
 
   function browseAdjacentChapter(direction: -1 | 1): void {
     if (direction < 0 ? isFirstChapter() : isLastChapter()) return;
+    // 当前章还在取正文 / 排版 / 挂分片：这一次跨章先不处理，连点不会继续累加章节
+    if (!adjacentChapterReady()) return;
     if (isPaged()) {
       // 上一章 / 下一章始终从章首读起，末页只属于回翻。
       goToChapter(chapterIdx() + direction, true);

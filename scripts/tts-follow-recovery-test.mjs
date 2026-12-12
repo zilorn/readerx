@@ -91,6 +91,7 @@ function scenario({ columns = 1, animated = true } = {}) {
       atBookEnd, setAtBookEnd, stepBookEnd,
       setSelSpan: () => {}, setSelMenu: () => {}, setTranslationTarget: () => {},
       log: { info() {} },
+      contentPendingGate: () => false, remoteReloading: () => false,
     };
     const actions = new Function(...Object.keys(dependencies), outputText)(...Object.values(dependencies));
     state = {

@@ -92,13 +92,17 @@ function scenario({ columns = 1, animated = false, translated = false } = {}) {
       layout: () => ({}), imageLayoutTick: () => 0, chapterAuthor: () => null,
       disarmPagedBusy: () => {}, armPagedBusy: () => {}, unitImages: () => [],
       ensureImageSizes: async () => {},
-      startChapterPagination: src => {
+      buildChapterImageSizes: async () => new Map(),
+      startCachedChapterPagination: src => {
         const job = { cid: src.cid, cancelled: false };
         job.promise = new Promise(resolve => { job.resolve = resolve; });
         job.cancel = () => { job.cancelled = true; job.resolve(null); };
         jobs.push(job);
         return job;
       },
+      contentPendingGate: () => totalPages() === 0,
+      adjacentChapterReady: () => totalPages() > 0,
+      remoteReloading: () => false,
       cancelFollowIfActive: () => {}, armFollowPageCheck: () => {}, resetPageTurn: () => {},
       beginPageDrag: () => animated, setPagePreviewIndex: () => {},
       pageTurn: { active: () => false, finish: (_commit, callback) => { finish = callback; } },
@@ -171,5 +175,21 @@ for (const columns of [1, 2]) {
   assert.equal(cancelled.chapterIdx(), 0, "首章首页继续向前翻页不移动");
   assert.equal(cancelled.pageIdx(), 0);
   cancelled.dispose();
+
+  // 跨章后的短暂加载期间连点：只允许第一次跨章，后续翻页必须被门闩吞掉，
+  // 不能沿着「章末 → 下一章」继续累加章节。
+  const rapid = scenario({ columns });
+  await rapid.settle(5);
+  rapid.flip(-1);
+  await drain();
+  assert.equal(rapid.chapterIdx(), 1);
+  assert.equal(rapid.totalPages(), 0, "目标章排版尚未就绪");
+  rapid.flip(-1);
+  rapid.flip(-1);
+  await drain();
+  assert.equal(rapid.chapterIdx(), 1, "排版未就绪时连续翻页不能跳过章节");
+  await rapid.settle(4);
+  assert.equal(rapid.pageIdx(), spreadStart(3, columns), "目标章就绪后落在回翻的末页");
+  rapid.dispose();
 }
 process.stdout.write("跨章翻页回归通过：译文开关、正文到达、异步分页、单双页、动画/直接翻页、页数变化、往返和取消\n");
