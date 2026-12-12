@@ -125,6 +125,7 @@ function scenario({ columns = 1, pages = 5, chapters = 2, chapter = 0, page = 0 
       setTranslationTarget: () => cleared.push("translation"),
       log: { info: (message) => logs.push(message) },
       chapterIdx, book, renderBook: book, setChapterIdx, setViewOffset: () => {},
+      contentPendingGate: () => false, remoteReloading: () => false,
     };
     const actions = new Function(...Object.keys(dependencies), outputText)(...Object.values(dependencies));
     state = {
