@@ -49,6 +49,18 @@ export const BOOK_FORMATS: readonly BookFormatSpec[] = [
     mimeTypes: ["application/x-mobipocket-ebook"],
   },
   {
+    // Word 两代容器共用一个逻辑格式：解析器按文件头区分 OOXML 与 97-2003 二进制
+    id: "doc",
+    extensions: ["doc", "docx"],
+    mimeTypes: [
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      // WPS Office 在部分中文安卓设备上注册的私有类型，文件管理器会原样上报
+      "application/wps-office.doc",
+      "application/wps-office.docx",
+    ],
+  },
+  {
     id: "pdf",
     extensions: ["pdf"],
     mimeTypes: ["application/pdf"],

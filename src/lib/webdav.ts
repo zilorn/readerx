@@ -374,15 +374,12 @@ function decodePathname(pathname: string): string {
 // 下载与导入
 
 export function isBookFileName(name: string): boolean {
-  return /\.(txt|epub|equb|mobi|pdf)$/i.test(name);
+  return /\.(txt|epub|equb|mobi|doc|docx|pdf)$/i.test(name);
 }
 
+/** 文件名 → 格式 id（未知扩展名按 epub 兜底，与旧行为一致） */
 export function bookExtOf(name: string): string {
-  const lower = name.toLowerCase();
-  if (lower.endsWith(".txt")) return "txt";
-  if (lower.endsWith(".mobi")) return "mobi";
-  if (lower.endsWith(".pdf")) return "pdf";
-  return "epub";
+  return formatOfFileName(name)?.id ?? "epub";
 }
 
 export function formatBytes(bytes: number): string {

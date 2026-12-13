@@ -5,7 +5,8 @@ import { reportFailure } from "./errorReport";
  *   但启动 / 书架只拉「章节头 + 字数」这份轻量数据（readerx_book_list_meta）；
  * - 单本书「全量（含正文）」只有在打开阅读页等真正需要内容时才按需取回
  *   （readerx_book_get）并进入本模块的响应式全量缓存；
- * - 提供 txt（正则/字数分章）、epub（按目录结构）、mobi（按内容结构）与 pdf（按书签 / 页）导入解析入口；
+ * - 提供 txt（正则/字数分章）、epub（按目录结构）、mobi（按内容结构）、
+ *   doc（Word 标题样式 / 分章规则）与 pdf（按书签 / 页）导入解析入口；
  * - 分组 / 元信息编辑走 Rust 侧就地打补丁（readerx_book_patch_meta），
  *   正文不整本经 IPC 传回 WebView。
  */
@@ -597,6 +598,25 @@ export async function parseMobiFileDraft(file: File): Promise<BookDraft> {
     parsed.chapters, parsed.cover, parsed.intro);
 }
 
+/**
+ * 解析 Word（DOCX 走标题样式分章，DOC 取正文后按分章规则切章）。
+ * 解析器（含解压库与二进制容器解析）只在真正导入 Word 时才载入。
+ */
+export async function parseWordFileDraft(file: File): Promise<BookDraft> {
+  const { parseWordFile } = await import("./word");
+  const parsed = await parseWordFile(file);
+  return toDraft(
+    file,
+    "doc",
+    parsed.title,
+    parsed.author,
+    parsed.splitDesc,
+    parsed.chapters,
+    parsed.cover,
+    parsed.intro,
+  );
+}
+
 /** 解析 EPUB：沿用 EPUB 自带的目录结构（spine）逐文件成章 */
 export async function parseEpubFileDraft(
   file: File,
@@ -998,6 +1018,7 @@ const FILE_PARSERS: Record<
   txt: (file) => parseTxtFile(file, { kind: "auto" }),
   epub: (file) => parseEpubFileDraft(file),
   mobi: (file) => parseMobiFileDraft(file),
+  doc: (file) => parseWordFileDraft(file),
   pdf: (file) => parsePdfFileDraft(file),
 };
 

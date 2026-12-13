@@ -35,6 +35,7 @@ function formatName(format: BookFormat): string {
   if (format === "online") return t("book.detail.online");
   if (format === "epub") return "EPUB";
   if (format === "mobi") return "MOBI";
+  if (format === "doc") return "DOC";
   if (format === "pdf") return "PDF";
   if (format === "txt") return "TXT";
   return format;

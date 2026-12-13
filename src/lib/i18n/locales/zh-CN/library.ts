@@ -1,7 +1,7 @@
 /**
- * 书库读写与解析（EPUB / PDF）、后端通道与异常兜底。
+ * 书库读写与解析（EPUB / PDF / Word）、后端通道与异常兜底。
  *
- * 覆盖 src/lib/backend.ts、epub.ts、pdf.ts 与 pdf/ 下的渲染、分章子模块：
+ * 覆盖 src/lib/backend.ts、epub.ts、pdf.ts、pdf/ 与 word/ 下的解析、渲染、分章子模块：
  * 这里只有 `reportFailure(...)` 的操作名、抛给用户的解析失败提示，以及图片 alt 兜底。
  * 日志文本（`log.*`）保持中文，不进词典。
  */
@@ -43,6 +43,15 @@ export const library = {
   "library.mobi.unsupported": "不支持纯 KF8 / AZW3 格式，请转换为 EPUB 后导入",
   "library.mobi.invalid": "无法解析 MOBI，文件可能损坏或使用不支持的编码",
   "library.mobi.sectionFallback": "第 {index} 节",
+
+  // Word（DOCX / DOC）解析
+  "library.docx.unzipFailed": "无法解压 DOCX（文件可能损坏或不是有效的 ZIP）",
+  "library.docx.noDocument": "不是有效的 DOCX 文档（缺少 word/document.xml）",
+  "library.doc.invalid": "无法解析 Word 文档，文件可能损坏或不是 Word 格式",
+  "library.doc.encrypted": "Word 文档已加密，解密后才能导入",
+  "library.doc.legacy": "不支持 Word 95 及更早的二进制格式，请另存为 DOCX 后导入",
+  "library.doc.noContent": "Word 文档中没有解析出可读正文",
+  "library.doc.sectionFallback": "第 {index} 节",
 
   // EPUB 解析
   "library.epub.unzipFailed": "无法解压 EPUB（文件可能损坏或不是有效的 ZIP）",

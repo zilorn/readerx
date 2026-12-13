@@ -1,7 +1,7 @@
 /**
- * Library I/O and parsing (EPUB / PDF), the backend channel and error fallbacks.
+ * Library I/O and parsing (EPUB / PDF / Word), the backend channel and error fallbacks.
  *
- * Covers src/lib/backend.ts, epub.ts, pdf.ts and the pdf/ render + chapter helpers:
+ * Covers src/lib/backend.ts, epub.ts, pdf.ts, plus the pdf/ and word/ parsers:
  * `reportFailure(...)` contexts, parse failures thrown at the user, and the image
  * alt fallback. Log text (`log.*`) stays Chinese and is not part of the dictionary.
  */
@@ -43,6 +43,15 @@ export const library = {
   "library.mobi.unsupported": "Pure KF8 / AZW3 is not supported; convert it to EPUB first",
   "library.mobi.invalid": "Could not parse MOBI; the file may be damaged or use an unsupported encoding",
   "library.mobi.sectionFallback": "Section {index}",
+
+  // Word (DOCX / DOC) parsing
+  "library.docx.unzipFailed": "Couldn't unpack the DOCX (the file may be damaged or not a valid ZIP)",
+  "library.docx.noDocument": "Not a valid DOCX document (word/document.xml is missing)",
+  "library.doc.invalid": "Could not parse the Word document; the file may be damaged or not a Word file",
+  "library.doc.encrypted": "This Word document is encrypted; decrypt it before importing",
+  "library.doc.legacy": "Word 95 and earlier binary files are not supported; save as DOCX and import again",
+  "library.doc.noContent": "No readable content found in the Word document",
+  "library.doc.sectionFallback": "Section {index}",
 
   // EPUB parsing
   "library.epub.unzipFailed": "Couldn't unpack the EPUB (the file may be damaged or not a valid ZIP)",

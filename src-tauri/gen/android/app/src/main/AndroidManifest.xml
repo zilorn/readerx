@@ -27,11 +27,13 @@
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
             <!--
-              文件管理器 / 分享面板的「打开方式」：接收 txt / epub / mobi / pdf。
+              文件管理器 / 分享面板的「打开方式」：接收 txt / epub / mobi / doc / docx / pdf。
               接收、读取与导入链路本身与格式无关（见 OpenWithIntents.kt 与
               src/lib/bookFormats.ts）；新增格式若带来新的 MIME，只需在下面补一条
-              <data android:mimeType="…" />。application/octet-stream 覆盖提供方
-              未识别扩展名（常见于 mobi / 未安装对应 MIME 映射的设备）时的兜底。
+               <data android:mimeType="…" />。application/octet-stream 覆盖提供方
+              未识别扩展名（常见于 mobi / docx / 未安装对应 MIME 映射的设备）时的兜底；
+              Android 的 data 元素取并集，扩展名错误但文件头正确的文件仍由前端按
+              文件头解析（见 src/lib/word/index.ts）。
             -->
             <intent-filter android:label="@string/open_with_label">
                 <action android:name="android.intent.action.VIEW" />
@@ -43,6 +45,11 @@
                 <data android:mimeType="text/plain" />
                 <data android:mimeType="application/epub+zip" />
                 <data android:mimeType="application/x-mobipocket-ebook" />
+                <data android:mimeType="application/msword" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.wordprocessingml.document" />
+                <!-- WPS Office 在部分中文机型注册的私有类型 -->
+                <data android:mimeType="application/wps-office.doc" />
+                <data android:mimeType="application/wps-office.docx" />
                 <data android:mimeType="application/pdf" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
