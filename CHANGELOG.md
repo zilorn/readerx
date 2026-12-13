@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- 支持导入并阅读 Word 文档（.doc / .docx）：段落、标题、表格与图片按章节展示，无标题样式时按 TXT 分章规则切分；按文件内容识别格式，安卓「打开方式」导入也可用。
+
 ## [0.7.2] - 2026-12-13
 
 ### Added
