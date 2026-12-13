@@ -375,7 +375,7 @@ pub fn greet(name: &str) -> String {
 // ---------------------------------------------------------------------------
 
 /// 导入本地书时允许的最大文件（PDF 扫描件常见几十 MB，给足余量）
-const MAX_IMPORT_BYTES: u64 = 256 * 1024 * 1024;
+pub(crate) const MAX_IMPORT_BYTES: u64 = 256 * 1024 * 1024;
 
 /// 一次「原生文件选择导入」的结果：文件名 + 文件字节（base64）。
 ///
@@ -398,12 +398,35 @@ pub struct PickedBookFile {
 /// 不能走 [`blocking`]：原生对话框要跑在主线程上，丢进 blocking 线程池会直接报错
 /// （见 tauri-plugin-dialog 的说明），所以文件读取也一并放在这里完成。
 #[tauri::command]
-pub async fn readerx_pick_book_file(app: AppHandle) -> Result<Option<PickedBookFile>, String> {
-    let picked = app
-        .dialog()
-        .file()
-        .add_filter("电子书", &["txt", "epub", "equb", "mobi", "pdf"])
-        .blocking_pick_file();
+pub async fn readerx_pick_book_file(
+    app: AppHandle,
+    extensions: Vec<String>,
+) -> Result<Option<PickedBookFile>, String> {
+    // 扩展名由前端格式注册表提供（`src/lib/bookFormats.ts`）：新增格式不用改 Rust。
+    // 只接受简单字母数字，避免把用户输入拼进不必要的过滤条件。
+    let mut filters = Vec::new();
+    for raw in extensions {
+        let extension = raw
+            .trim()
+            .trim_start_matches('.')
+            .to_ascii_lowercase();
+        if extension.is_empty()
+            || extension.len() > 12
+            || !extension.chars().all(|ch| ch.is_ascii_alphanumeric())
+            || filters.contains(&extension)
+        {
+            continue;
+        }
+        filters.push(extension);
+    }
+    let dialog = app.dialog().file();
+    let dialog = if filters.is_empty() {
+        dialog
+    } else {
+        let refs: Vec<&str> = filters.iter().map(String::as_str).collect();
+        dialog.add_filter("电子书", &refs)
+    };
+    let picked = dialog.blocking_pick_file();
     let Some(path) = picked else {
         return Ok(None);
     };

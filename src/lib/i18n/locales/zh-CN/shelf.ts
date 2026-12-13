@@ -40,11 +40,13 @@ export const shelf = {
   // 导入入口
   "shelf.import.title": "导入书籍",
   "shelf.import.local": "导入本地书",
-  "shelf.import.localDesc": "从设备选择 TXT / EPUB / MOBI / PDF",
+  "shelf.import.localDesc": "从设备选择 {formats}",
   "shelf.import.webdav": "从 WebDAV 导入",
   "shelf.import.webdavDesc": "浏览 WebDAV 云盘书库",
   "shelf.import.importing": "正在导入…",
   "shelf.import.imported": "已导入《{title}》",
+  "shelf.import.opened": "已打开《{title}》",
+  "shelf.import.openedMany": "已打开 {count} 本书",
   "shelf.import.added": "已新增《{title}》",
   "shelf.import.reimported": "已重新导入《{title}》",
   "shelf.import.failed": "导入失败",
@@ -53,7 +55,7 @@ export const shelf = {
   "shelf.import.reimportCancelled": "已取消重新导入",
   "shelf.import.readFailed": "读取所选文件失败",
   /** 解析阶段的三条错误（books.ts 抛出后直接进 Toast） */
-  "shelf.import.errorUnsupported": "仅支持导入 .txt / .epub / .mobi / .pdf 文件",
+  "shelf.import.errorUnsupported": "仅支持导入 {formats} 文件",
   "shelf.import.errorEmptyTxt": "TXT 文件内容为空，无法导入",
   "shelf.import.errorNoContent": "没有读取到可阅读的正文内容",
 

@@ -7,16 +7,9 @@
 import { createSignal } from "solid-js";
 import { readState, writeState } from "./backend";
 import { httpFetch } from "./http";
-import {
-  detectBookFormat,
-  parseEpubFileDraft,
-  parseMobiFileDraft,
-  parsePdfFileDraft,
-  parseTxtFile,
-  persistBookDraft,
-  type BookDraft,
-} from "./books";
-import type { BookFormat, BookMeta, LocalBook } from "./booksTypes";
+import { parseBookFile, persistBookDraft, type BookDraft } from "./books";
+import { formatOfFileName } from "./bookFormats";
+import type { BookMeta, LocalBook } from "./booksTypes";
 import { ensureShelfEntry } from "./store";
 import { createLogger } from "./logger";
 import { t, type MessageKey } from "./i18n";
@@ -450,36 +443,25 @@ export async function fetchDavBookDraft(
 ): Promise<BookDraft> {
   const started = performance.now();
   const { bytes, fileName } = await downloadDavFile(server, path);
-  const format = detectBookFormat(fileName);
-  if (!format)
-    throw new Error(t("webdav.error.unsupportedFormat", { name: fileName }));
-  const file = new File([bytes], fileName, { type: mimeOfFormat(format) });
-  const draft =
-    format === "txt"
-      ? await parseTxtFile(file, { kind: "auto" })
-      : format === "pdf"
-        ? await parsePdfFileDraft(file)
-        : format === "mobi"
-          ? await parseMobiFileDraft(file)
-          : await parseEpubFileDraft(file);
+  const format = formatOfFileName(fileName);
+  if (!format) {
+    throw new Error(
+      t("webdav.error.unsupportedFormat", { name: fileName }),
+    );
+  }
+  const file = new File([bytes], fileName, { type: format.mimeTypes[0] });
+  // 与本地导入共用注册表分发；WebDAV 不再维护第二套格式 if/else
+  const draft = await parseBookFile(file);
   log.debug(
     "WebDAV 书籍解析完成",
     `server=${server.url}`,
     `path=${path}`,
     `file=${fileName}`,
-    `format=${format}`,
+    `format=${format.id}`,
     `chapters=${draft.chapters.length}`,
     `ms=${Math.round(performance.now() - started)}`,
   );
   return draft;
-}
-
-/** 交给解析器的文件 MIME（TXT 需带编码提示，PDF / EPUB 用各自的正式类型） */
-function mimeOfFormat(format: BookFormat): string {
-  if (format === "mobi") return "application/x-mobipocket-ebook";
-  if (format === "pdf") return "application/pdf";
-  if (format === "epub") return "application/epub+zip";
-  return "text/plain;charset=utf-8";
 }
 
 /** 下载并解析一本远程书，作为一本新书直接进入书架 */

@@ -11,6 +11,8 @@ mod commands;
 mod data_transfer;
 mod logging;
 mod models;
+// Android「打开方式」：外部应用把文件交给 ReaderX（Kotlin 排队 → Rust 读 content://）
+mod open_with;
 // 桌面端单实例：重复启动只聚焦已有窗口，不开第二个进程（移动端由系统保证）
 #[cfg(desktop)]
 mod single_instance;
@@ -105,6 +107,7 @@ pub fn run() {
     let result = builder
         .plugin(volume_keys::init())
         .plugin(tts_service::init())
+        .plugin(open_with::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_http::init())
@@ -159,6 +162,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             volume_keys::readerx_volume_keys_set_enabled,
             tts_service::readerx_tts_service_set_active,
+            open_with::readerx_open_with_take,
+            open_with::readerx_open_with_read,
+            open_with::readerx_open_with_discard,
             startup::readerx_startup_migrate,
             commands::greet,
             app_updates::readerx_update_check,

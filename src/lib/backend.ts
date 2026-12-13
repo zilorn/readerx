@@ -705,11 +705,16 @@ export interface PickedBookFile {
  *
  * 原生对话框给出的是**文件路径**，WebView 读不了，所以由 Rust 读成字节经 IPC 传回来
  * （与 PDF 页面图落盘同一套 base64 约定）；手机端不走这里（SAF 的 `input[type=file]`
- * 直接就能拿到 `File`）。用户取消时返回 `null`。
+ * 直接就能拿到 `File`）。扩展名过滤由调用方按 `bookFormats` 注册表传入。
+ * 用户取消时返回 `null`。
  */
-export async function pickBookFile(): Promise<PickedBookFile | null> {
+export async function pickBookFile(
+  extensions: string[],
+): Promise<PickedBookFile | null> {
   if (!tauri) throw new Error(t("library.file.appOnly"));
-  const picked = await invoke<PickedBookFile | null>("readerx_pick_book_file");
+  const picked = await invoke<PickedBookFile | null>("readerx_pick_book_file", {
+    extensions,
+  });
   if (!picked) return null;
   // 字段名与后端对不上时（后端序列化口径改了、内核里还是旧二进制）必须在这里报出原因：
   // 放过去只会变成 atob(undefined)，用户看到的是内核那句 InvalidCharacterError，无从下手
@@ -719,6 +724,44 @@ export async function pickBookFile(): Promise<PickedBookFile | null> {
     throw new Error(t("library.file.noContent"));
   }
   return picked;
+}
+
+// ---------------------------------------------------------------------------
+// Android：外部应用通过「打开方式」交给 ReaderX 的文件
+// ---------------------------------------------------------------------------
+
+/** Android 传入、等待读取的本地文件（只含元信息，字节在真正导入时才读） */
+export interface OpenedBookFile {
+  /** 后端待读队列里的句柄；读取或丢弃后失效 */
+  id: string;
+  fileName: string;
+  /** 提供方给出的大小；未知时为 0 */
+  size: number;
+  mimeType: string | null;
+}
+
+/**
+ * 取走 Android 通过 `ACTION_VIEW` / `ACTION_SEND` 交给本应用的待读文件。
+ * 冷启动与运行中再次打开都会进入同一队列；没有文件时返回空数组。
+ */
+export async function takeOpenedBookFiles(): Promise<OpenedBookFile[]> {
+  if (!tauri) return [];
+  return await invoke<OpenedBookFile[]>("readerx_open_with_take");
+}
+
+/**
+ * 读取一个待读文件的原始字节（`content://` 由 Rust 经 fs 插件打开）。
+ * 原始字节走 Tauri 的 Raw IPC，不经过 base64 字符串，避免大文件在 IPC 里多份拷贝。
+ */
+export async function readOpenedBookFile(id: string): Promise<ArrayBuffer> {
+  if (!tauri) throw new Error(t("library.file.appOnly"));
+  return await invoke<ArrayBuffer>("readerx_open_with_read", { id });
+}
+
+/** 丢弃一个不打算导入的待读文件（格式不支持时用） */
+export async function discardOpenedBookFile(id: string): Promise<void> {
+  if (!tauri) return;
+  await invoke("readerx_open_with_discard", { id });
 }
 
 // ---------------------------------------------------------------------------

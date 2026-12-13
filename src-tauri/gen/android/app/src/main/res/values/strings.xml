@@ -7,4 +7,5 @@
     <string name="tts_resume">Resume</string>
     <string name="tts_next">Next sentence</string>
     <string name="tts_stop">Stop</string>
+    <string name="open_with_label">Open with ReaderX</string>
 </resources>

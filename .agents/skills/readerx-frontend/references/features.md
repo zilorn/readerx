@@ -10,7 +10,8 @@
 - PDF 兼容回归：运行 `node scripts/pdf-stream-compatibility-test.mjs` 验证原生接口保留、迭代/取消/解压流语义；运行 `node scripts/pdf-compatibility-test.mjs`，构建后再加 `--built`，验证同时缺失 Iterator / Promise.withResolvers / 流异步迭代时，独立线程与主线程回退都能解析普通/压缩内容流并重复导入。Android 实机与实际文件另验。
 - MOBI 的 Rust 解析与前端转换边界、支持格式及测试见 [MOBI 文档](../../../../docs/mobi.md)。离屏读取书内 HTML，不执行脚本、不加载外部图片；没有 Rust 宿主时明确提示不可用。
 - TXT 分章在 `src/lib/chapterRules.ts`，识别章标题时同时按中文卷 / 部 / 集和英文 Volume / Book / Part 独行标题划分卷；章节的可选 `volume` 仅组织目录，卷首文字独立保留，不创建空卷章或改变进度坐标。`parseTxtFile`、轻量头和简繁显示副本保留卷信息，`Reader.tsx` 手机抽屉与桌面侧栏共用卷分组；旧平面目录与显式按字数分章保持原语义。回归运行 `node scripts/txt-volumes-test.mjs`，数据契约见 [书籍存储](../../../../docs/book-storage.md)。
-- 本地文件导入与 WebDAV 使用相同格式支持和落库语义；新增格式检查 src/components/ImportButton.tsx、src/lib/webdav.ts 及重新导入路径。
+- 本地文件导入与 WebDAV 使用相同格式支持和落库语义。格式扩展名 / MIME 的唯一注册表是 src/lib/bookFormats.ts，解析分发按格式 id 查 src/lib/books.ts 的 FILE_PARSERS；ImportButton 的 accept、桌面选择器扩展名、WebDAV 与 Android 打开方式都从注册表派生，新增格式不得在各入口再写一遍扩展名 if/else。Android 的 intent-filter 是系统清单静态声明（src-tauri/gen/android/app/src/main/AndroidManifest.xml），新格式带来全新 MIME 时补一条 `<data android:mimeType>`。
+- Android「打开方式」（`ACTION_VIEW` / `ACTION_SEND`）：MainActivity 与 OpenWithIntents.kt 只把 `content://` URI 入队，OpenFilePlugin.kt 把 URI / 文件名 / MIME 交给 Rust src-tauri/src/open_with.rs，由 tauri-plugin-fs 的 SAF 句柄读取字节并以 Raw IPC 返给前端；src/lib/openWith.ts 负责冷启动拉队列、运行中派发 `readerx-open-with` DOM 事件、按注册表解析导入并打开阅读页。格式判定与导入流程不认识具体格式，新增格式不需要改这条链路。实机验证用文件管理器「打开方式」与分享面板各打开一个 txt；冷启动、应用已在后台、应用在前台三种情况都要覆盖。
 
 ## 阅读排版与位置
 

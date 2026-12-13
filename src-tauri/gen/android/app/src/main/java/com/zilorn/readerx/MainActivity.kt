@@ -1,5 +1,6 @@
 package com.zilorn.readerx
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
@@ -60,10 +61,27 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     Log.i(TAG, "Activity created (savedState=${savedInstanceState != null})")
+    // 冷启动的「打开方式」intent：入队后 WebView 就绪时前端会主动拉取。
+    // Activity 重建 / 进程重启后可能再次拿到同一个 VIEW intent，前端按文件名 + 大小
+    // 找到已导入的书时只会打开它，不会重复入架，所以这里不需要额外的去重状态。
+    OpenWithIntents.capture(intent)
     // Tauri manages its own WebView hierarchy. Android's saved Activity state
     // may reference an obsolete view tree after an APK replacement; restoring
     // it can leave a blank surface instead of attaching the new WebView.
     super.onCreate(null)
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    // 运行中的「打开方式」：只通知 JS 拉队列，文件内容仍由 Rust 读取。
+    // 通知丢失也不会丢文件：前端在页面重新可见时会再拉一次。
+    if (OpenWithIntents.capture(intent)) {
+      mainWebView?.evaluateJavascript(
+        "window.dispatchEvent(new CustomEvent('readerx-open-with'));",
+        null,
+      )
+    }
   }
 
   override fun onDestroy() {
