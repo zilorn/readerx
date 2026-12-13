@@ -11,6 +11,7 @@
 import { unzipSync } from "fflate";
 import type { LocalBookChapter } from "./booksTypes";
 import { renderBlocks, buildDocumentChapters } from "./ebookHtml";
+import { bytesToBase64, decodeText, mimeFromPath } from "./bookBytes";
 import { makeCoverThumb } from "./coverImage";
 import { t } from "./i18n";
 import { createLogger } from "./logger";
@@ -27,17 +28,6 @@ export interface ParsedEpub {
   cover?: string;
 }
 
-function decodeText(bytes: Uint8Array): string {
-  if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
-    return new TextDecoder("utf-16le").decode(bytes.subarray(2));
-  }
-  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
-    return new TextDecoder("utf-16be").decode(bytes.subarray(2));
-  }
-  let text = new TextDecoder("utf-8").decode(bytes);
-  if (text.charCodeAt(0) === 0xfeff) text = text.slice(1);
-  return text;
-}
 
 function parseXml(text: string): Document {
   const doc = new DOMParser().parseFromString(text, "application/xml");
@@ -81,39 +71,6 @@ function firstText(node: ParentNode | Document, tag: string): string {
 function firstNamespaceText(doc: Document, tag: string): string {
   const el = Array.from(doc.getElementsByTagNameNS("*", tag))[0];
   return (el?.textContent ?? "").replace(/\s+/g, " ").trim();
-}
-
-// ---------------------------------------------------------------------------
-// 图片提取
-
-function mimeFromPath(path: string): string {
-  const ext = path.split(".").pop()?.toLowerCase();
-  switch (ext) {
-    case "jpg":
-    case "jpeg":
-      return "image/jpeg";
-    case "png":
-      return "image/png";
-    case "gif":
-      return "image/gif";
-    case "webp":
-      return "image/webp";
-    case "avif":
-      return "image/avif";
-    case "svg":
-      return "image/svg+xml";
-    default:
-      return "application/octet-stream";
-  }
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  }
-  return btoa(binary);
 }
 
 // ---------------------------------------------------------------------------
