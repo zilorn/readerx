@@ -687,6 +687,13 @@ function TitleBlock(props: {
   );
 }
 
+/** 两边都不小于该像素才显示右下角查看按钮；更小的图（及段内图）改为点击图片本体预览 */
+const IMAGE_PREVIEW_BUTTON_MIN_EDGE = 96;
+
+function canShowPreviewButton(w: number, h: number) {
+  return w >= IMAGE_PREVIEW_BUTTON_MIN_EDGE && h >= IMAGE_PREVIEW_BUTTON_MIN_EDGE;
+}
+
 /** 图片右下角的查看按钮；只拦截按钮自身，图片其余区域仍交给阅读区处理 */
 function ImagePreviewButton(props: {
   image: ReaderImageRef;
@@ -735,7 +742,7 @@ function ImageBlock(props: {
   natural?: boolean;
   /** 在线书单张图片重试（参数为图片网络地址） */
   onRetry?: (url: string) => void;
-  /** 点按右下角查看按钮打开放大预览 */
+  /** 打开放大预览：大图点右下角按钮，小图点击图片本体 */
   onPreview?: (image: ReaderImageRef) => void;
 }) {
   /** 图片网络地址（未下载时用于请求 / 重试） */
@@ -756,6 +763,25 @@ function ImageBlock(props: {
   /** 按「失败」占位（文字 + 重试）：图片缺失 / 下载失败 / 本地副本损坏读不出来 */
   const failed = () => !showImage() && (imageMissing() || phase() === "failed" || broken());
   const canRetry = () => !!remoteUrl() && !!props.onRetry;
+  /** 滚动模式的原始尺寸（加载后才知道）；分页模式直接用排版尺寸 */
+  const [naturalSize, setNaturalSize] = createSignal<{ w: number; h: number } | null>(null);
+  /** 决定是否显示右下角按钮的尺寸；滚动模式未加载前为空 */
+  const edgeSize = () =>
+    props.natural ? naturalSize() : { w: props.w ?? 0, h: props.h ?? 0 };
+  /** 足够大的图显示右下角按钮；否则（小图、未知尺寸）整图点击预览 */
+  const showButton = () => {
+    const size = edgeSize();
+    return !!props.onPreview && !!size && canShowPreviewButton(size.w, size.h);
+  };
+  /** 整图可点击预览：有预览回调且不显示角标按钮 */
+  const wholePreview = () => !!props.onPreview && !showButton();
+  const openPreview = () =>
+    props.onPreview?.({
+      src: props.src ?? "",
+      remote: props.remote,
+      local: props.local,
+      alt: props.alt,
+    });
   return (
     <figure style={asCss(figureStyle())}>
       <Show
@@ -799,7 +825,7 @@ function ImageBlock(props: {
           </div>
         }
       >
-        <div class="relative inline-block max-w-full">
+        <div class="relative mx-auto w-fit max-w-full">
           <img
             src={source() ?? ""}
             alt={props.alt ?? ""}
@@ -808,23 +834,50 @@ function ImageBlock(props: {
             decoding={props.natural ? "async" : "sync"}
             // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
             onError={() => setBrokenSrc(source())}
-            class="mx-auto block max-w-full rounded-md object-contain"
-            classList={{ "max-h-[62vh]": props.natural }}
+            onLoad={(event) =>
+              setNaturalSize({
+                w: event.currentTarget.naturalWidth,
+                h: event.currentTarget.naturalHeight,
+              })
+            }
+            data-reader-ui={wholePreview() ? "" : undefined}
+            role={wholePreview() ? "button" : undefined}
+            tabIndex={wholePreview() ? 0 : undefined}
+            aria-label={wholePreview() ? props.alt || t("reader.imagePreview") : undefined}
+            onClick={(event) => {
+              if (!wholePreview()) return;
+              event.stopPropagation();
+              openPreview();
+            }}
+            onKeyDown={(event) => {
+              if (!wholePreview()) return;
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              event.stopPropagation();
+              openPreview();
+            }}
+            class="block max-w-full rounded-md object-contain"
+            classList={{
+              "max-h-[62vh]": props.natural,
+              "cursor-zoom-in": wholePreview(),
+            }}
             style={
               props.natural
                 ? undefined
                 : { width: `${props.w}px`, height: `${props.h}px` }
             }
           />
-          <ImagePreviewButton
-            image={{
-              src: props.src ?? "",
-              remote: props.remote,
-              local: props.local,
-              alt: props.alt,
-            }}
-            onPreview={props.onPreview}
-          />
+          <Show when={showButton()}>
+            <ImagePreviewButton
+              image={{
+                src: props.src ?? "",
+                remote: props.remote,
+                local: props.local,
+                alt: props.alt,
+              }}
+              onPreview={props.onPreview}
+            />
+          </Show>
         </div>
       </Show>
     </figure>
@@ -852,7 +905,7 @@ function InlineImageBlock(props: {
   natural?: boolean;
   /** 在线书单张图片重试（参数为图片网络地址） */
   onRetry?: (url: string) => void;
-  /** 点按右下角查看按钮打开放大预览 */
+  /** 点击图片本体打开放大预览（段内图不显示角标按钮） */
   onPreview?: (image: ReaderImageRef) => void;
 }) {
   const remoteUrl = () => readerImageRemote(props.src, props.remote);
@@ -911,33 +964,47 @@ function InlineImageBlock(props: {
         </span>
       }
     >
-      <span
-        class="relative inline-block max-w-full align-middle"
-        classList={{ "mx-[0.12em]": !!props.natural }}
-        style={props.natural ? undefined : asCss(inlineImageStyle(props.w!, props.h!))}
-      >
-        <img
-          src={source() ?? ""}
-          alt={props.alt ?? ""}
-          draggable={false}
-          loading={props.natural ? "lazy" : "eager"}
-          decoding={props.natural ? "async" : "sync"}
-          // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
-          onError={() => setBrokenSrc(source())}
-          class="block max-w-full rounded-sm object-contain"
-          classList={{ "max-h-[62vh]": !!props.natural }}
-          style={props.natural ? undefined : { width: "100%", height: "100%" }}
-        />
-        <ImagePreviewButton
-          image={{
+      <img
+        src={source() ?? ""}
+        alt={props.alt ?? ""}
+        draggable={false}
+        loading={props.natural ? "lazy" : "eager"}
+        decoding={props.natural ? "async" : "sync"}
+        // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
+        onError={() => setBrokenSrc(source())}
+        data-reader-ui={props.onPreview ? "" : undefined}
+        role={props.onPreview ? "button" : undefined}
+        tabIndex={props.onPreview ? 0 : undefined}
+        aria-label={props.onPreview ? props.alt || t("reader.imagePreview") : undefined}
+        onClick={(event) => {
+          if (!props.onPreview) return;
+          event.stopPropagation();
+          props.onPreview({
             src: props.src ?? "",
             remote: props.remote,
             local: props.local,
             alt: props.alt,
-          }}
-          onPreview={props.onPreview}
-        />
-      </span>
+          });
+        }}
+        onKeyDown={(event) => {
+          if (!props.onPreview) return;
+          if (event.key !== "Enter" && event.key !== " ") return;
+          event.preventDefault();
+          event.stopPropagation();
+          props.onPreview({
+            src: props.src ?? "",
+            remote: props.remote,
+            local: props.local,
+            alt: props.alt,
+          });
+        }}
+        class="mx-[0.12em] max-w-full rounded-sm object-contain align-middle"
+        classList={{
+          "max-h-[62vh]": !!props.natural,
+          "cursor-zoom-in": !!props.onPreview,
+        }}
+        style={props.natural ? undefined : asCss(inlineImageStyle(props.w!, props.h!))}
+      />
     </Show>
   );
 }
