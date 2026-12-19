@@ -928,6 +928,13 @@ function InlineImageBlock(props: {
     props.natural || !sized()
       ? { "min-width": "3em", height: "1.8em" }
       : { width: `${props.w}px`, height: `${props.h}px` };
+  const openPreview = () =>
+    props.onPreview?.({
+      src: props.src ?? "",
+      remote: props.remote,
+      local: props.local,
+      alt: props.alt,
+    });
   return (
     <Show
       when={showImage()}
@@ -964,47 +971,43 @@ function InlineImageBlock(props: {
         </span>
       }
     >
-      <img
-        src={source() ?? ""}
-        alt={props.alt ?? ""}
-        draggable={false}
-        loading={props.natural ? "lazy" : "eager"}
-        decoding={props.natural ? "async" : "sync"}
-        // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
-        onError={() => setBrokenSrc(source())}
-        data-reader-ui={props.onPreview ? "" : undefined}
-        role={props.onPreview ? "button" : undefined}
-        tabIndex={props.onPreview ? 0 : undefined}
-        aria-label={props.onPreview ? props.alt || t("reader.imagePreview") : undefined}
-        onClick={(event) => {
-          if (!props.onPreview) return;
-          event.stopPropagation();
-          props.onPreview({
-            src: props.src ?? "",
-            remote: props.remote,
-            local: props.local,
-            alt: props.alt,
-          });
-        }}
-        onKeyDown={(event) => {
-          if (!props.onPreview) return;
-          if (event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          event.stopPropagation();
-          props.onPreview({
-            src: props.src ?? "",
-            remote: props.remote,
-            local: props.local,
-            alt: props.alt,
-          });
-        }}
-        class="mx-[0.12em] max-w-full rounded-sm object-contain align-middle"
-        classList={{
-          "max-h-[62vh]": !!props.natural,
-          "cursor-zoom-in": !!props.onPreview,
-        }}
+      <span
+        class="relative inline-block max-w-full align-middle"
+        classList={{ "mx-[0.12em]": !!props.natural }}
         style={props.natural ? undefined : asCss(inlineImageStyle(props.w!, props.h!))}
-      />
+      >
+        <img
+          src={source() ?? ""}
+          alt={props.alt ?? ""}
+          draggable={false}
+          loading={props.natural ? "lazy" : "eager"}
+          decoding={props.natural ? "async" : "sync"}
+          // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
+          onError={() => setBrokenSrc(source())}
+          data-reader-ui={props.onPreview ? "" : undefined}
+          role={props.onPreview ? "button" : undefined}
+          tabIndex={props.onPreview ? 0 : undefined}
+          aria-label={props.onPreview ? props.alt || t("reader.imagePreview") : undefined}
+          onClick={(event) => {
+            if (!props.onPreview) return;
+            event.stopPropagation();
+            openPreview();
+          }}
+          onKeyDown={(event) => {
+            if (!props.onPreview) return;
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            event.stopPropagation();
+            openPreview();
+          }}
+          class="block max-w-full rounded-sm object-contain"
+          classList={{
+            "max-h-[62vh]": !!props.natural,
+            "cursor-zoom-in": !!props.onPreview,
+          }}
+          style={props.natural ? undefined : { width: "100%", height: "100%" }}
+        />
+      </span>
     </Show>
   );
 }
