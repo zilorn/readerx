@@ -54,6 +54,7 @@ export const reader = {
   "reader.imageReloadFailed": "图片重新加载失败：{error}",
   "reader.fetchingImages": "正在获取图片 {settled} / {total}",
   "reader.imagePreview": "图片预览",
+  "reader.viewImage": "查看图片",
   "reader.saveImage": "保存图片",
   "reader.imageSaved": "图片已保存",
   "reader.imageSaveFailed": "保存图片失败",

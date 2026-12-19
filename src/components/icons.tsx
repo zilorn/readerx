@@ -326,6 +326,18 @@ export function ImageIcon(p: SvgIconProps) {
   );
 }
 
+/** 查看图片（四角向外展开） */
+export function ExpandIcon(p: SvgIconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+      <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+      <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+      <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
+    </Icon>
+  );
+}
+
 /** 复制（双层矩形） */
 export function CopyIcon(p: SvgIconProps) {
   return (

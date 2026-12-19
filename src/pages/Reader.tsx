@@ -6,7 +6,7 @@ import { TranslationPopup, type TranslationPopupTarget } from "../components/Tra
 import { TranslateIcon } from "../components/icons";
 import { ChapterEditSheet } from "../components/ChapterEditSheet";
 import { AnnotationSheet, type AnnotationTarget } from "../components/AnnotationSheet";
-import { AnnotationIcon } from "../components/icons";
+import { AnnotationIcon, ExpandIcon } from "../components/icons";
 import {
   annotationCacheVersion, annotationsFor, ensureAnnotationsLoaded,
   paragraphAnchor, resolveAnnotationUnit,
@@ -687,6 +687,34 @@ function TitleBlock(props: {
   );
 }
 
+/** 图片右下角的查看按钮；只拦截按钮自身，图片其余区域仍交给阅读区处理 */
+function ImagePreviewButton(props: {
+  image: ReaderImageRef;
+  onPreview?: (image: ReaderImageRef) => void;
+}) {
+  return (
+    <Show when={props.onPreview}>
+      <button
+        type="button"
+        data-reader-ui
+        class="absolute bottom-1.5 right-1.5 z-10 grid size-7 place-items-center rounded-full border border-border bg-surface/95 text-text-2 shadow-md backdrop-blur-md transition-[scale,background-color] duration-100 hover:bg-surface-2 active:scale-90"
+        aria-label={t("reader.viewImage")}
+        title={t("reader.viewImage")}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onPreview?.(props.image);
+        }}
+      >
+        <ExpandIcon size={14} />
+      </button>
+    </Show>
+  );
+}
+
 /**
  * 图片：分页按已计算尺寸渲染；滚动按自然比例自适配。
  * 在线书图片在阅读时下载：未就绪显示占位（转圈），失败显示占位与单张「重试」。
@@ -707,7 +735,7 @@ function ImageBlock(props: {
   natural?: boolean;
   /** 在线书单张图片重试（参数为图片网络地址） */
   onRetry?: (url: string) => void;
-  /** 点按图片打开放大预览 */
+  /** 点按右下角查看按钮打开放大预览 */
   onPreview?: (image: ReaderImageRef) => void;
 }) {
   /** 图片网络地址（未下载时用于请求 / 重试） */
@@ -771,48 +799,33 @@ function ImageBlock(props: {
           </div>
         }
       >
-        <img
-          src={source() ?? ""}
-          alt={props.alt ?? ""}
-          draggable={false}
-          loading={props.natural ? "lazy" : "eager"}
-          decoding={props.natural ? "async" : "sync"}
-          // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
-          onError={() => setBrokenSrc(source())}
-          data-reader-ui={props.onPreview ? "" : undefined}
-          role={props.onPreview ? "button" : undefined}
-          tabIndex={props.onPreview ? 0 : undefined}
-          aria-label={props.onPreview ? props.alt || t("reader.imagePreview") : undefined}
-          onClick={(event) => {
-            if (!props.onPreview) return;
-            event.stopPropagation();
-            props.onPreview({
+        <div class="relative inline-block max-w-full">
+          <img
+            src={source() ?? ""}
+            alt={props.alt ?? ""}
+            draggable={false}
+            loading={props.natural ? "lazy" : "eager"}
+            decoding={props.natural ? "async" : "sync"}
+            // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
+            onError={() => setBrokenSrc(source())}
+            class="mx-auto block max-w-full rounded-md object-contain"
+            classList={{ "max-h-[62vh]": props.natural }}
+            style={
+              props.natural
+                ? undefined
+                : { width: `${props.w}px`, height: `${props.h}px` }
+            }
+          />
+          <ImagePreviewButton
+            image={{
               src: props.src ?? "",
               remote: props.remote,
               local: props.local,
               alt: props.alt,
-            });
-          }}
-          onKeyDown={(event) => {
-            if (!props.onPreview) return;
-            if (event.key !== "Enter" && event.key !== " ") return;
-            event.preventDefault();
-            event.stopPropagation();
-            props.onPreview({
-              src: props.src ?? "",
-              remote: props.remote,
-              local: props.local,
-              alt: props.alt,
-            });
-          }}
-          class="mx-auto max-w-full rounded-md object-contain"
-          classList={{ "max-h-[62vh]": props.natural, "cursor-zoom-in": !!props.onPreview }}
-          style={
-            props.natural
-              ? undefined
-              : { width: `${props.w}px`, height: `${props.h}px` }
-          }
-        />
+            }}
+            onPreview={props.onPreview}
+          />
+        </div>
       </Show>
     </figure>
   );
@@ -839,7 +852,7 @@ function InlineImageBlock(props: {
   natural?: boolean;
   /** 在线书单张图片重试（参数为图片网络地址） */
   onRetry?: (url: string) => void;
-  /** 点按图片打开放大预览 */
+  /** 点按右下角查看按钮打开放大预览 */
   onPreview?: (image: ReaderImageRef) => void;
 }) {
   const remoteUrl = () => readerImageRemote(props.src, props.remote);
@@ -898,48 +911,33 @@ function InlineImageBlock(props: {
         </span>
       }
     >
-      <img
-        src={source() ?? ""}
-        alt={props.alt ?? ""}
-        draggable={false}
-        loading={props.natural ? "lazy" : "eager"}
-        decoding={props.natural ? "async" : "sync"}
-        // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
-        onError={() => setBrokenSrc(source())}
-        data-reader-ui={props.onPreview ? "" : undefined}
-        role={props.onPreview ? "button" : undefined}
-        tabIndex={props.onPreview ? 0 : undefined}
-        aria-label={props.onPreview ? props.alt || t("reader.imagePreview") : undefined}
-        onClick={(event) => {
-          if (!props.onPreview) return;
-          event.stopPropagation();
-          props.onPreview({
+      <span
+        class="relative inline-block max-w-full align-middle"
+        classList={{ "mx-[0.12em]": !!props.natural }}
+        style={props.natural ? undefined : asCss(inlineImageStyle(props.w!, props.h!))}
+      >
+        <img
+          src={source() ?? ""}
+          alt={props.alt ?? ""}
+          draggable={false}
+          loading={props.natural ? "lazy" : "eager"}
+          decoding={props.natural ? "async" : "sync"}
+          // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
+          onError={() => setBrokenSrc(source())}
+          class="block max-w-full rounded-sm object-contain"
+          classList={{ "max-h-[62vh]": !!props.natural }}
+          style={props.natural ? undefined : { width: "100%", height: "100%" }}
+        />
+        <ImagePreviewButton
+          image={{
             src: props.src ?? "",
             remote: props.remote,
             local: props.local,
             alt: props.alt,
-          });
-        }}
-        onKeyDown={(event) => {
-          if (!props.onPreview) return;
-          if (event.key !== "Enter" && event.key !== " ") return;
-          event.preventDefault();
-          event.stopPropagation();
-          props.onPreview({
-            src: props.src ?? "",
-            remote: props.remote,
-            local: props.local,
-            alt: props.alt,
-          });
-        }}
-        class="mx-[0.12em] max-w-full rounded-sm object-contain"
-        classList={{
-          "align-middle": true,
-          "max-h-[62vh]": !!props.natural,
-          "cursor-zoom-in": !!props.onPreview,
-        }}
-        style={props.natural || !sized() ? undefined : asCss(inlineImageStyle(props.w!, props.h!))}
-      />
+          }}
+          onPreview={props.onPreview}
+        />
+      </span>
     </Show>
   );
 }
