@@ -72,6 +72,14 @@ export const reader = {
   "reader.reloadImage": "Reload image",
   "reader.imageReloadFailed": "Image reload failed: {error}",
   "reader.fetchingImages": "Fetching images {settled} / {total}",
+  "reader.imagePreview": "Image preview",
+  "reader.saveImage": "Save image",
+  "reader.imageSaved": "Image saved",
+  "reader.imageSaveFailed": "Couldn't save image",
+  "reader.imageSaveUnavailable": "Image data is unavailable",
+  "reader.zoomIn": "Zoom in",
+  "reader.zoomOut": "Zoom out",
+  "reader.resetZoom": "Reset zoom",
 
   // Bookmarks
   "reader.bookmarkAdded": "Bookmark added",

@@ -2,6 +2,7 @@ mod app_updates;
 mod book_images;
 mod book_store;
 mod bookmark_file;
+mod image_export;
 mod annotations;
 mod mobi;
 mod mobi_huff;
@@ -215,6 +216,7 @@ pub fn run() {
             commands::readerx_source_fetch_image,
             commands::readerx_book_image_fetch,
             commands::readerx_book_image_info,
+            image_export::readerx_book_image_export,
             commands::readerx_book_pdf_page,
             commands::readerx_source_login_supported,
             commands::readerx_source_login_webview,

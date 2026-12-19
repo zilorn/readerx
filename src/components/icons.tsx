@@ -114,6 +114,15 @@ export function PlusIcon(p: SvgIconProps) {
   );
 }
 
+/** 减号（缩放） */
+export function MinusIcon(p: SvgIconProps) {
+  return (
+    <Icon {...p}>
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </Icon>
+  );
+}
+
 /** 对勾 */
 export function CheckIcon(p: SvgIconProps) {
   return (

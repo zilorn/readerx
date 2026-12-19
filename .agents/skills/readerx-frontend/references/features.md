@@ -47,6 +47,7 @@
 - 加入书架先存目录，正文按需逐章取回并立即保存。预取范围与实际渲染窗口是两种职责，读取实现中的 LAZY_WINDOW 与渲染窗口定义，不因后台远章落盘刷新整本阅读树。
 - 普通下载不覆盖已存在正文，显式重载才覆盖；目录覆盖推进世代，按旧下标在飞的回写必须失效。取消、重试与用户优先级沿用现有任务机制。
 - chapterHasContent 将 blocks 已定义（包括空数组）视为已取回，不能把合法空章当作未下载反复请求。正文与图片就绪分别判断，图片失败允许独立重试。
+- 正文插图点击进入放大预览：`src/components/ReaderImagePreview.tsx` 盖在阅读区内（absolute），支持双指 / 滚轮 / 双击缩放、放大后拖动、Escape 与 Android 返回关闭；图片节点带 `data-reader-ui`，点按不触发阅读区翻页与选区，预览打开期间暂停翻页、自动翻页、边缘呼出、状态栏与选区菜单。保存走 `src/lib/backend.ts` 的 `saveReaderImageFile` 与 Rust `src-tauri/src/image_export.rs` 的 `readerx_book_image_export`：优先复制 images/ 本地原图，旧数据以 data URL 兜底，预览缩放不改变保存内容。
 - sourceContent.ts 的属性实体解码只接受文本：屏蔽原始标签后经 textarea 解码，不能创建普通 HTML 子节点或加载资源；回归 `node scripts/source-content-test.mjs`，事件隔离需在真实浏览器验证。
 
 ## 听书

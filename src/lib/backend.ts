@@ -216,6 +216,35 @@ export async function saveBookmarkFile(fileName: string, contents: string): Prom
   return await invoke<string | null>("readerx_bookmarks_export", { fileName, contents });
 }
 
+export interface ReaderImageSaveInput {
+  fileName: string;
+  /** 已落盘章节插图的文件名（应用数据目录 images/ 下） */
+  local?: string;
+  /** 旧数据内嵌的图片 data URL */
+  dataUrl?: string;
+}
+
+/**
+ * 保存阅读器里的一张图片；用户取消返回 null，成功返回实际文件名。
+ * 原生环境由 Rust 弹保存框并复制原图字节；浏览器开发环境只支持 data URL 下载。
+ */
+export async function saveReaderImageFile(input: ReaderImageSaveInput): Promise<string | null> {
+  if (!input.local && !input.dataUrl) throw new Error(t("reader.imageSaveUnavailable"));
+  if (!tauri) {
+    if (!input.dataUrl) throw new Error(t("reader.imageSaveUnavailable"));
+    const link = document.createElement("a");
+    link.href = input.dataUrl;
+    link.download = input.fileName;
+    link.click();
+    return input.fileName;
+  }
+  return await invoke<string | null>("readerx_book_image_export", {
+    fileName: input.fileName,
+    local: input.local ?? null,
+    dataUrl: input.dataUrl ?? null,
+  });
+}
+
 /** 选择书签 JSON 文件并读回文本；用户取消返回 null。 */
 export async function pickBookmarkFile(): Promise<PickedBookmarkFile | null> {
   if (!tauri) {
