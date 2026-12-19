@@ -92,6 +92,46 @@ export function cachedImageSize(local: string | undefined | null): ChapterImageS
   return sizeCache.get(local) ?? null;
 }
 
+/** data URL 的图片 MIME → 建议保存扩展名（与 Rust 落盘口径保持一致） */
+const IMAGE_MIME_EXTENSIONS: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/gif": "gif",
+  "image/webp": "webp",
+  "image/bmp": "bmp",
+  "image/svg+xml": "svg",
+  "image/avif": "avif",
+};
+
+function imageExtension(local: string | undefined, dataUrl: string | undefined): string {
+  if (local) {
+    const dot = local.lastIndexOf(".");
+    if (dot > 0) {
+      const ext = local.slice(dot + 1).toLowerCase();
+      if (/^[a-z0-9]{1,8}$/.test(ext)) return ext;
+    }
+  }
+  const match = dataUrl ? /^data:(image\/[a-zA-Z0-9.+-]+)/.exec(dataUrl) : null;
+  if (match) return IMAGE_MIME_EXTENSIONS[match[1].toLowerCase()] ?? "bin";
+  return "bin";
+}
+
+/**
+ * 建议的图片保存文件名：优先图片说明，其次章节标题、书名；
+ * 扩展名沿用本地副本的原始后缀或 data URL 的图片类型（未知给 bin）。
+ */
+export function readerImageExportName(image: {
+  alt?: string;
+  chapterTitle?: string;
+  bookTitle?: string;
+  local?: string;
+  dataUrl?: string;
+}): string {
+  const stem =
+    image.alt?.trim() || image.chapterTitle?.trim() || image.bookTitle?.trim() || "image";
+  return `${stem}.${imageExtension(image.local, image.dataUrl)}`;
+}
+
 /**
  * 批量补齐若干本地副本的尺寸（Rust 读文件头，不解码；一次 IPC 拿回整章）。
  * 已有缓存 / 正在查询的条目会跳过，重复调用不会重复请求。

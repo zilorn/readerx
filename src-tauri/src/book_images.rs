@@ -93,7 +93,7 @@ pub(crate) fn valid_asset_name(asset: &str) -> bool {
 }
 
 /// 图片 MIME → 文件扩展名（未知按 bin，仍可落盘；渲染时由响应头 MIME 兜底）
-fn ext_for_mime(mime: &str) -> &'static str {
+pub(crate) fn ext_for_mime(mime: &str) -> &'static str {
     match mime {
         "image/jpeg" => "jpg",
         "image/png" => "png",

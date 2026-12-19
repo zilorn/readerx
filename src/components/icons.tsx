@@ -114,6 +114,15 @@ export function PlusIcon(p: SvgIconProps) {
   );
 }
 
+/** 减号（缩放） */
+export function MinusIcon(p: SvgIconProps) {
+  return (
+    <Icon {...p}>
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </Icon>
+  );
+}
+
 /** 对勾 */
 export function CheckIcon(p: SvgIconProps) {
   return (
@@ -313,6 +322,18 @@ export function ImageIcon(p: SvgIconProps) {
       <circle cx="9" cy="10" r="1.7" />
       <path d="m5.2 17.5 4.5-4.5a1.6 1.6 0 0 1 2.3 0l2.8 2.8" />
       <path d="m14.5 17.5 1.3-1.3a1.6 1.6 0 0 1 2.3 0l.7.7" />
+    </Icon>
+  );
+}
+
+/** 查看图片（四角向外展开） */
+export function ExpandIcon(p: SvgIconProps) {
+  return (
+    <Icon {...p}>
+      <path d="M8 3H5a2 2 0 0 0-2 2v3" />
+      <path d="M21 8V5a2 2 0 0 0-2-2h-3" />
+      <path d="M3 16v3a2 2 0 0 0 2 2h3" />
+      <path d="M16 21h3a2 2 0 0 0 2-2v-3" />
     </Icon>
   );
 }

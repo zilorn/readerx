@@ -6,7 +6,7 @@ import { TranslationPopup, type TranslationPopupTarget } from "../components/Tra
 import { TranslateIcon } from "../components/icons";
 import { ChapterEditSheet } from "../components/ChapterEditSheet";
 import { AnnotationSheet, type AnnotationTarget } from "../components/AnnotationSheet";
-import { AnnotationIcon } from "../components/icons";
+import { AnnotationIcon, ExpandIcon } from "../components/icons";
 import {
   annotationCacheVersion, annotationsFor, ensureAnnotationsLoaded,
   paragraphAnchor, resolveAnnotationUnit,
@@ -34,6 +34,7 @@ import { useLocation, useNavigate, useParams } from "@solidjs/router";
 import { LoadingScreen } from "../components/LoadingScreen";
 import { ReaderSettingsSheet } from "../components/ReaderSettingsSheet";
 import { ReplaceRulesSheet } from "../components/ReplaceRulesSheet";
+import { ReaderImagePreview } from "../components/ReaderImagePreview";
 import { ScrollArea } from "../components/ScrollArea";
 import {
   isOnlineBook,
@@ -74,6 +75,7 @@ import {
   cachedImageSize,
   chapterImageUrl,
   ensureImageSizes,
+  readerImageExportName,
 } from "../lib/imageAssets";
 import {
   BookSearchPanel,
@@ -163,6 +165,7 @@ import {
   type PaginateLayout,
   type PaginatedChapter,
   type ReaderBlock,
+  type ReaderImageRef,
   type ReaderInlineImage,
   splitParagraphPieces,
 } from "../lib/pagination";
@@ -199,7 +202,12 @@ import { centerInScroller } from "../lib/scrollWithin";
 import { showToast } from "../lib/toast";
 import { createLogger } from "../lib/logger";
 import { reportFailure } from "../lib/errorReport";
-import { openWebviewPage, pickBookmarkFile, saveBookmarkFile } from "../lib/backend";
+import {
+  openWebviewPage,
+  pickBookmarkFile,
+  saveBookmarkFile,
+  saveReaderImageFile,
+} from "../lib/backend";
 import {
   bookmarkExportFileName,
   importBookmarks,
@@ -356,6 +364,14 @@ function readerImageRemote(src: string | undefined, remote?: string): string | n
   if (remote) return remote;
   if (!src || src.startsWith("data:")) return null;
   return src.startsWith("http://") || src.startsWith("https://") ? src : null;
+}
+
+/** 当前打开的图片预览目标：可渲染地址 + 用于保存原图的本地副本 / data URL。 */
+interface ReaderImagePreviewTarget {
+  src: string;
+  alt?: string;
+  local?: string;
+  dataUrl?: string;
 }
 
 /**
@@ -671,6 +687,41 @@ function TitleBlock(props: {
   );
 }
 
+/** 两边都不小于该像素才显示右下角查看按钮；更小的图（及段内图）改为点击图片本体预览 */
+const IMAGE_PREVIEW_BUTTON_MIN_EDGE = 96;
+
+function canShowPreviewButton(w: number, h: number) {
+  return w >= IMAGE_PREVIEW_BUTTON_MIN_EDGE && h >= IMAGE_PREVIEW_BUTTON_MIN_EDGE;
+}
+
+/** 图片右下角的查看按钮；只拦截按钮自身，图片其余区域仍交给阅读区处理 */
+function ImagePreviewButton(props: {
+  image: ReaderImageRef;
+  onPreview?: (image: ReaderImageRef) => void;
+}) {
+  return (
+    <Show when={props.onPreview}>
+      <button
+        type="button"
+        data-reader-ui
+        class="absolute bottom-1.5 right-1.5 z-10 grid size-7 place-items-center rounded-full border border-border bg-surface/95 text-text-2 shadow-md backdrop-blur-md transition-[scale,background-color] duration-100 hover:bg-surface-2 active:scale-90"
+        aria-label={t("reader.viewImage")}
+        title={t("reader.viewImage")}
+        onPointerDown={(event) => {
+          event.preventDefault();
+          event.stopPropagation();
+        }}
+        onClick={(event) => {
+          event.stopPropagation();
+          props.onPreview?.(props.image);
+        }}
+      >
+        <ExpandIcon size={14} />
+      </button>
+    </Show>
+  );
+}
+
 /**
  * 图片：分页按已计算尺寸渲染；滚动按自然比例自适配。
  * 在线书图片在阅读时下载：未就绪显示占位（转圈），失败显示占位与单张「重试」。
@@ -691,6 +742,8 @@ function ImageBlock(props: {
   natural?: boolean;
   /** 在线书单张图片重试（参数为图片网络地址） */
   onRetry?: (url: string) => void;
+  /** 打开放大预览：大图点右下角按钮，小图点击图片本体 */
+  onPreview?: (image: ReaderImageRef) => void;
 }) {
   /** 图片网络地址（未下载时用于请求 / 重试） */
   const remoteUrl = () => readerImageRemote(props.src, props.remote);
@@ -710,6 +763,25 @@ function ImageBlock(props: {
   /** 按「失败」占位（文字 + 重试）：图片缺失 / 下载失败 / 本地副本损坏读不出来 */
   const failed = () => !showImage() && (imageMissing() || phase() === "failed" || broken());
   const canRetry = () => !!remoteUrl() && !!props.onRetry;
+  /** 滚动模式的原始尺寸（加载后才知道）；分页模式直接用排版尺寸 */
+  const [naturalSize, setNaturalSize] = createSignal<{ w: number; h: number } | null>(null);
+  /** 决定是否显示右下角按钮的尺寸；滚动模式未加载前为空 */
+  const edgeSize = () =>
+    props.natural ? naturalSize() : { w: props.w ?? 0, h: props.h ?? 0 };
+  /** 足够大的图显示右下角按钮；否则（小图、未知尺寸）整图点击预览 */
+  const showButton = () => {
+    const size = edgeSize();
+    return !!props.onPreview && !!size && canShowPreviewButton(size.w, size.h);
+  };
+  /** 整图可点击预览：有预览回调且不显示角标按钮 */
+  const wholePreview = () => !!props.onPreview && !showButton();
+  const openPreview = () =>
+    props.onPreview?.({
+      src: props.src ?? "",
+      remote: props.remote,
+      local: props.local,
+      alt: props.alt,
+    });
   return (
     <figure style={asCss(figureStyle())}>
       <Show
@@ -753,22 +825,60 @@ function ImageBlock(props: {
           </div>
         }
       >
-        <img
-          src={source() ?? ""}
-          alt={props.alt ?? ""}
-          draggable={false}
-          loading={props.natural ? "lazy" : "eager"}
-          decoding={props.natural ? "async" : "sync"}
-          // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
-          onError={() => setBrokenSrc(source())}
-          class="mx-auto max-w-full rounded-md object-contain"
-          classList={{ "max-h-[62vh]": props.natural }}
-          style={
-            props.natural
-              ? undefined
-              : { width: `${props.w}px`, height: `${props.h}px` }
-          }
-        />
+        <div class="relative mx-auto w-fit max-w-full">
+          <img
+            src={source() ?? ""}
+            alt={props.alt ?? ""}
+            draggable={false}
+            loading={props.natural ? "lazy" : "eager"}
+            decoding={props.natural ? "async" : "sync"}
+            // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
+            onError={() => setBrokenSrc(source())}
+            onLoad={(event) =>
+              setNaturalSize({
+                w: event.currentTarget.naturalWidth,
+                h: event.currentTarget.naturalHeight,
+              })
+            }
+            data-reader-ui={wholePreview() ? "" : undefined}
+            role={wholePreview() ? "button" : undefined}
+            tabIndex={wholePreview() ? 0 : undefined}
+            aria-label={wholePreview() ? props.alt || t("reader.imagePreview") : undefined}
+            onClick={(event) => {
+              if (!wholePreview()) return;
+              event.stopPropagation();
+              openPreview();
+            }}
+            onKeyDown={(event) => {
+              if (!wholePreview()) return;
+              if (event.key !== "Enter" && event.key !== " ") return;
+              event.preventDefault();
+              event.stopPropagation();
+              openPreview();
+            }}
+            class="block max-w-full rounded-md object-contain"
+            classList={{
+              "max-h-[62vh]": props.natural,
+              "cursor-zoom-in": wholePreview(),
+            }}
+            style={
+              props.natural
+                ? undefined
+                : { width: `${props.w}px`, height: `${props.h}px` }
+            }
+          />
+          <Show when={showButton()}>
+            <ImagePreviewButton
+              image={{
+                src: props.src ?? "",
+                remote: props.remote,
+                local: props.local,
+                alt: props.alt,
+              }}
+              onPreview={props.onPreview}
+            />
+          </Show>
+        </div>
       </Show>
     </figure>
   );
@@ -795,6 +905,8 @@ function InlineImageBlock(props: {
   natural?: boolean;
   /** 在线书单张图片重试（参数为图片网络地址） */
   onRetry?: (url: string) => void;
+  /** 点击图片本体打开放大预览（段内图不显示角标按钮） */
+  onPreview?: (image: ReaderImageRef) => void;
 }) {
   const remoteUrl = () => readerImageRemote(props.src, props.remote);
   const source = () => readerImageSource(props.src, props.local, props.remote);
@@ -816,6 +928,13 @@ function InlineImageBlock(props: {
     props.natural || !sized()
       ? { "min-width": "3em", height: "1.8em" }
       : { width: `${props.w}px`, height: `${props.h}px` };
+  const openPreview = () =>
+    props.onPreview?.({
+      src: props.src ?? "",
+      remote: props.remote,
+      local: props.local,
+      alt: props.alt,
+    });
   return (
     <Show
       when={showImage()}
@@ -852,18 +971,43 @@ function InlineImageBlock(props: {
         </span>
       }
     >
-      <img
-        src={source() ?? ""}
-        alt={props.alt ?? ""}
-        draggable={false}
-        loading={props.natural ? "lazy" : "eager"}
-        decoding={props.natural ? "async" : "sync"}
-        // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
-        onError={() => setBrokenSrc(source())}
-        class="mx-[0.12em] max-w-full rounded-sm object-contain"
-        classList={{ "align-middle": true, "max-h-[62vh]": !!props.natural }}
-        style={props.natural || !sized() ? undefined : asCss(inlineImageStyle(props.w!, props.h!))}
-      />
+      <span
+        class="relative inline-block max-w-full align-middle"
+        classList={{ "mx-[0.12em]": !!props.natural }}
+        style={props.natural ? undefined : asCss(inlineImageStyle(props.w!, props.h!))}
+      >
+        <img
+          src={source() ?? ""}
+          alt={props.alt ?? ""}
+          draggable={false}
+          loading={props.natural ? "lazy" : "eager"}
+          decoding={props.natural ? "async" : "sync"}
+          // 本地副本文件缺失（被判为裂图）时立刻转为「可重试」占位
+          onError={() => setBrokenSrc(source())}
+          data-reader-ui={props.onPreview ? "" : undefined}
+          role={props.onPreview ? "button" : undefined}
+          tabIndex={props.onPreview ? 0 : undefined}
+          aria-label={props.onPreview ? props.alt || t("reader.imagePreview") : undefined}
+          onClick={(event) => {
+            if (!props.onPreview) return;
+            event.stopPropagation();
+            openPreview();
+          }}
+          onKeyDown={(event) => {
+            if (!props.onPreview) return;
+            if (event.key !== "Enter" && event.key !== " ") return;
+            event.preventDefault();
+            event.stopPropagation();
+            openPreview();
+          }}
+          class="block max-w-full rounded-sm object-contain"
+          classList={{
+            "max-h-[62vh]": !!props.natural,
+            "cursor-zoom-in": !!props.onPreview,
+          }}
+          style={props.natural ? undefined : { width: "100%", height: "100%" }}
+        />
+      </span>
     </Show>
   );
 }
@@ -911,6 +1055,7 @@ function ParagraphContent(props: {
   natural?: boolean;
   onAnnotation?: () => void;
   onImageRetry?: (url: string) => void;
+  onImagePreview?: (image: ReaderImageRef) => void;
 }) {
   const pieces = createMemo(() => splitParagraphPieces(props.text, props.imgs));
   return (
@@ -932,6 +1077,7 @@ function ParagraphContent(props: {
             h={piece.img.h}
             natural={props.natural}
             onRetry={props.onImageRetry}
+            onPreview={props.onImagePreview}
           />
         )
       }
@@ -948,6 +1094,7 @@ function PagedFragment(props: {
   layout: PaginateLayout;
   marks: UnitMark[];
   onImageRetry?: (url: string) => void;
+  onImagePreview?: (image: ReaderImageRef) => void;
 }) {
   const fragment = props.fragment;
   const layout = props.layout;
@@ -971,6 +1118,7 @@ function PagedFragment(props: {
           onAnnotation={!fragment.translated && fragment.end && props.annotated ? () => props.onAnnotation(fragment.unit) : undefined}
           marks={fragment.translated ? [] : props.marks}
           onImageRetry={props.onImageRetry}
+          onImagePreview={props.onImagePreview}
         />
         <Show when={props.folded && !fragment.translated && fragment.indent}><button data-reader-ui type="button" class="absolute -right-4 top-0 grid size-4 place-items-center text-accent" aria-label={t("translation.view")} onPointerDown={event => { event.preventDefault(); event.stopPropagation(); }} onClick={event => { event.stopPropagation(); props.onTranslate?.(fragment.unit, event.currentTarget.closest("p")!); }}><TranslateIcon size={14} /></button></Show>
       </p>
@@ -992,6 +1140,7 @@ function PagedFragment(props: {
       w={fragment.w}
       h={fragment.h}
       onRetry={props.onImageRetry}
+      onPreview={props.onImagePreview}
     />
   );
 }
@@ -1007,6 +1156,7 @@ function ScrollBlock(props: {
   unit: number;
   marks: UnitMark[];
   onImageRetry?: (url: string) => void;
+  onImagePreview?: (image: ReaderImageRef) => void;
 }) {
   const block = props.block;
   const layout = props.layout;
@@ -1023,10 +1173,11 @@ function ScrollBlock(props: {
           marks={props.marks}
           natural
           onImageRetry={props.onImageRetry}
+          onImagePreview={props.onImagePreview}
         />
         <Show when={props.folded}><button data-reader-ui type="button" class="absolute -right-4 top-0 grid size-4 place-items-center text-accent" aria-label={t("translation.view")} onPointerDown={event => { event.preventDefault(); event.stopPropagation(); }} onClick={event => { event.stopPropagation(); props.onTranslate?.(props.unit, event.currentTarget.closest("p")!); }}><TranslateIcon size={14} /></button></Show>
       </p></Show>
-      <Show when={block.translation}>{translation => <p data-u={props.unit} data-c={0} data-source-length={block.text.length} data-translation="true" style={{ ...asCss(paragraphStyle(layout, true, true)), "font-size": `${layout.fontSize * (translation().only ? 1 : 0.88)}px`, color: "var(--text-2)", "margin-bottom": `${layout.fontSize * layout.paraSpacingEm}px` }}><ParagraphContent text={translation().text} imgs={translation().only ? block.imgs?.map(img => ({ ...img, at: block.text.length ? Math.floor(img.at * translation().text.length / block.text.length) : 0 })) : undefined} cstart={0} unit={props.unit} marks={[]} natural onImageRetry={props.onImageRetry} /></p>}</Show>
+      <Show when={block.translation}>{translation => <p data-u={props.unit} data-c={0} data-source-length={block.text.length} data-translation="true" style={{ ...asCss(paragraphStyle(layout, true, true)), "font-size": `${layout.fontSize * (translation().only ? 1 : 0.88)}px`, color: "var(--text-2)", "margin-bottom": `${layout.fontSize * layout.paraSpacingEm}px` }}><ParagraphContent text={translation().text} imgs={translation().only ? block.imgs?.map(img => ({ ...img, at: block.text.length ? Math.floor(img.at * translation().text.length / block.text.length) : 0 })) : undefined} cstart={0} unit={props.unit} marks={[]} natural onImageRetry={props.onImageRetry} onImagePreview={props.onImagePreview} /></p>}</Show>
       </>
     );
   }
@@ -1045,6 +1196,7 @@ function ScrollBlock(props: {
       alt={block.alt}
       natural
       onRetry={props.onImageRetry}
+      onPreview={props.onImagePreview}
     />
   );
 }
@@ -1164,6 +1316,9 @@ export default function ReaderPage() {
   const [readerSettingsOpen, setReaderSettingsOpen] = createSignal(false);
   const [chapterEditTarget, setChapterEditTarget] = createSignal<{ bookId: string; index: number; chapter: LocalBookChapter } | null>(null);
   const [annotationTarget, setAnnotationTarget] = createSignal<AnnotationTarget | null>(null);
+  // 正文插图放大预览：目标图片与保存进行中状态（保存走原生保存框，不改变预览缩放）
+  const [imagePreview, setImagePreview] = createSignal<ReaderImagePreviewTarget | null>(null);
+  const [imageSaving, setImageSaving] = createSignal(false);
   // 文本替换抽屉：replaceSeed 非空表示从选区菜单进入（查找框预填所选文字）
   const [replaceSheetOpen, setReplaceSheetOpen] = createSignal(false);
   const [replaceSeed, setReplaceSeed] = createSignal<string | null>(null);
@@ -1739,6 +1894,52 @@ export default function ReaderPage() {
         true,
       );
     });
+  }
+
+  /** 打开正文插图预览：优先用本会话已落盘的本地副本，老数据退回内嵌 data URL */
+  function openImagePreview(image: ReaderImageRef): void {
+    const identity = readerImageRemote(image.src, image.remote);
+    const currentLocal = (identity ? chapterImageLocal(identity) : "") || image.local || "";
+    const src = readerImageSource(image.src, currentLocal, image.remote);
+    if (!src) return;
+    setImagePreview({
+      src,
+      alt: image.alt,
+      local: currentLocal || undefined,
+      dataUrl: image.src.startsWith("data:") ? image.src : undefined,
+    });
+    setImageSaving(false);
+    setMenuOpen(false);
+    setTocOpen(false);
+  }
+
+  /** 保存当前预览的原图（本地副本优先，旧数据 data URL 兜底） */
+  async function savePreviewImage(): Promise<void> {
+    const target = imagePreview();
+    if (!target || imageSaving()) return;
+    setImageSaving(true);
+    try {
+      const fileName = readerImageExportName({
+        alt: target.alt,
+        chapterTitle: chapter()?.title,
+        bookTitle: book()?.title,
+        local: target.local,
+        dataUrl: target.dataUrl,
+      });
+      const saved = await saveReaderImageFile({
+        fileName,
+        local: target.local,
+        dataUrl: target.dataUrl,
+      });
+      if (saved) {
+        log.info("保存阅读图片", `book=${bookId()}`, `chapter=${chapterIdx()}`);
+        showToast(t("reader.imageSaved"));
+      }
+    } catch (error) {
+      reportFailure(t("reader.imageSaveFailed"), error);
+    } finally {
+      setImageSaving(false);
+    }
   }
 
   /** 当前章正文图片的下载进度（等待覆盖层显示；图片模块按地址报告状态） */
@@ -2878,6 +3079,7 @@ export default function ReaderPage() {
       annotationTarget() !== null || chapterEditTarget() !== null ||
       bookSearchOpen() ||
       searchSession() !== null ||
+      imagePreview() !== null ||
       downloadOpen()
     ) {
       return false;
@@ -2939,6 +3141,7 @@ export default function ReaderPage() {
       !readerSettingsOpen() &&
       !replaceSheetOpen() && !annotationTarget() && !chapterEditTarget() &&
       !bookSearchOpen() &&
+      !imagePreview() &&
       !jumpBackHint(),
   );
 
@@ -3679,6 +3882,7 @@ export default function ReaderPage() {
       return false;
     }
     if (searchSession() !== null || downloadOpen()) return false;
+    if (imagePreview() !== null) return false;
     if (remoteMissing() || remoteBodyEmpty()) return false;
     return !!colRef;
   }
@@ -4339,7 +4543,7 @@ export default function ReaderPage() {
   }
   // 重排、跳章或弹层打断拖动时，立即撤去旧纸张快照。
   createEffect(on(
-    [layout, chapterIdx, pageIdx, isPaged, menuOpen, tocOpen, remoteReloading, contentPendingGate],
+    [layout, chapterIdx, pageIdx, isPaged, menuOpen, tocOpen, remoteReloading, contentPendingGate, imagePreview],
     resetPageTurn,
     { defer: true },
   ));
@@ -4363,6 +4567,7 @@ export default function ReaderPage() {
     !contentPendingGate() && !remoteReloading() &&
     !menuOpen() && !tocOpen() && !bmPanelOpen() && !bookSearchOpen() &&
     !readerSettingsOpen() && !replaceSheetOpen() && !annotationTarget() && !chapterEditTarget() && !downloadOpen() &&
+    !imagePreview() &&
     !ttsSettingsOpen() && !ttsDecodeGuideOpen() && !reloadRisk() && !updateConflict() &&
     !selSpan() && !selMenu(),
   );
@@ -4492,6 +4697,7 @@ export default function ReaderPage() {
         readerSettingsOpen() ||
         replaceSheetOpen() ||
         annotationTarget() !== null || chapterEditTarget() !== null ||
+        imagePreview() !== null ||
         downloadOpen() ||
         !isPaged()
       )
@@ -4505,7 +4711,9 @@ export default function ReaderPage() {
   // 桌面端贴边呼出（鼠标操作，手机端不参与）：上 / 下边缘 → 顶栏 + 底栏一起弹出，
   // 右边缘 → 目录侧栏滑出；鼠标离开边缘与浮层后只收起「悬浮呼出」的这一份
   createEdgeHoverReveal({
-    enabled: () => isDesktopShell() && !autoPageEnabled() && !annotationTarget() && !chapterEditTarget(),
+    enabled: () =>
+      isDesktopShell() && !autoPageEnabled() && !annotationTarget() && !chapterEditTarget() &&
+      !imagePreview(),
     frameEl: () => frameRef,
     onMenuEdge: () => {
       if (usesWindowPageTitle()) return;
@@ -5009,6 +5217,7 @@ export default function ReaderPage() {
                         layout={layout()!}
                         marks={renderMarks()}
                         onImageRetry={retryReaderImage}
+                        onImagePreview={openImagePreview}
                       />
                     )}
                   </For>
@@ -5392,6 +5601,7 @@ export default function ReaderPage() {
                           unit={idx()}
                           marks={renderMarks()}
                           onImageRetry={retryReaderImage}
+                          onImagePreview={openImagePreview}
                         />
                       )}
                     </For>
@@ -6101,6 +6311,7 @@ export default function ReaderPage() {
                 !annotationTarget() && !chapterEditTarget() && !translationTarget() &&
                 !replaceSheetOpen() &&
                 !readerSettingsOpen() &&
+                !imagePreview() &&
                 !searchSession()
               }
               onTranslate={translation.settings().enabled ? translateSelection : undefined}
@@ -6523,6 +6734,19 @@ export default function ReaderPage() {
               onClose={() => setBookSearchOpen(false)}
               onOpenResult={openSearchResult}
             />
+
+            {/* 正文插图放大预览：盖在阅读区之上，点按图片打开 */}
+            <Show when={imagePreview()} keyed>
+              {(target) => (
+                <ReaderImagePreview
+                  src={target.src}
+                  alt={target.alt}
+                  saving={imageSaving()}
+                  onSave={() => void savePreviewImage()}
+                  onClose={() => setImagePreview(null)}
+                />
+              )}
+            </Show>
           </div>
         </Show>
       </Show>
