@@ -14,6 +14,7 @@ const source = await readFile(new URL("../src/pages/Reader.tsx", import.meta.url
 const ast = ts.createSourceFile("Reader.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const functions = new Map();
 let pending, timer, followEffect, pageEffect, selectionEffect;
+const autoFollowEffects = [];
 function visit(node) {
   if (ts.isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node.getText(ast));
   if (ts.isVariableStatement(node)) {
@@ -25,11 +26,15 @@ function visit(node) {
     if (text.includes("window.clearInterval(ttsFollowTimer)")) followEffect = text;
     if (text.includes("() => checkFollowPage()")) pageEffect = text;
     if (text.includes("on(selSpan,")) selectionEffect = text;
+    if (text.includes("ttsPlayer.focus()") && text.includes("setFollowEnabled(true)")) {
+      autoFollowEffects.push(text);
+    }
   }
   ts.forEachChild(node, visit);
 }
 visit(ast);
 for (const text of [pending, timer, followEffect, pageEffect, selectionEffect]) assert.ok(text);
+assert.equal(autoFollowEffects.length, 0, "朗读跨章追上用户所在章时不得自动恢复跟读");
 const names = ["cancelFollowIfActive", "pageIndexOfChar", "snapPage", "speakPageIndex",
   "speakOnCurrentScreen", "armFollowPageCheck", "checkFollowPage", "ensureSpeakVisible",
   "turnPage", "userFlip", "seekToPage", "restoreJumpOrigin"];
@@ -96,7 +101,7 @@ function scenario({ columns = 1, animated = true } = {}) {
     const actions = new Function(...Object.keys(dependencies), outputText)(...Object.values(dependencies));
     state = {
       ...actions, setMode, setPaged, setPageIdx, setColumns, setFocus, setStatus,
-      followEnabled, pageIdx, setFollowEnabled, setSelSpan,
+      followEnabled, pageIdx, setFollowEnabled, setSelSpan, setChapterIdx,
       setResumeTarget, setJumpOrigin, resumeTarget,
       select: () => { setFollowEnabled(false); setSelSpan([0, 10]); },
       clearSelection: () => setSelSpan(null),
@@ -180,6 +185,17 @@ browsing.setFocus(focusAt(3));
 browsing.tick();
 assert.equal(browsing.pageIdx(), 1, "取消跟读后的轮询不能拉走手动位置");
 browsing.dispose();
+
+// 取消跟读后，朗读跨章追上用户正在阅读的章节也不能把视图拉回跟读位置。
+const crossChapterCancel = scenario();
+crossChapterCancel.setFollowEnabled(false);
+crossChapterCancel.setPageIdx(1);
+crossChapterCancel.setChapterIdx(1);
+crossChapterCancel.setFocus(focusAt(0, 1));
+crossChapterCancel.tick();
+assert.equal(crossChapterCancel.followEnabled(), false, "朗读跨章追上当前章不恢复跟读");
+assert.equal(crossChapterCancel.pageIdx(), 1, "取消跟读后跨章不能挪动视图");
+crossChapterCancel.dispose();
 
 const repaginating = scenario();
 repaginating.setFollowEnabled(false);
