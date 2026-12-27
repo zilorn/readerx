@@ -13,8 +13,7 @@ const { stepBookEnd } = await import(`data:text/javascript;base64,${Buffer.from(
 const source = await readFile(new URL("../src/pages/Reader.tsx", import.meta.url), "utf8");
 const ast = ts.createSourceFile("Reader.tsx", source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
 const functions = new Map();
-let pending, timer, followEffect, pageEffect, selectionEffect;
-const autoFollowEffects = [];
+let pending, timer, followEffect, pageEffect, selectionEffect, catchUpEffect;
 function visit(node) {
   if (ts.isFunctionDeclaration(node) && node.name) functions.set(node.name.text, node.getText(ast));
   if (ts.isVariableStatement(node)) {
@@ -26,22 +25,23 @@ function visit(node) {
     if (text.includes("window.clearInterval(ttsFollowTimer)")) followEffect = text;
     if (text.includes("() => checkFollowPage()")) pageEffect = text;
     if (text.includes("on(selSpan,")) selectionEffect = text;
-    if (text.includes("ttsPlayer.focus()") && text.includes("setFollowEnabled(true)")) {
-      autoFollowEffects.push(text);
-    }
+    if (text.includes("previousStart < viewOffset()")) catchUpEffect = text;
   }
   ts.forEachChild(node, visit);
 }
 visit(ast);
-for (const text of [pending, timer, followEffect, pageEffect, selectionEffect]) assert.ok(text);
-assert.equal(autoFollowEffects.length, 0, "朗读跨章追上用户所在章时不得自动恢复跟读");
+for (const text of [pending, timer, followEffect, pageEffect, selectionEffect, catchUpEffect]) {
+  assert.ok(text);
+}
 const names = ["cancelFollowIfActive", "pageIndexOfChar", "snapPage", "speakPageIndex",
   "speakOnCurrentScreen", "armFollowPageCheck", "checkFollowPage", "ensureSpeakVisible",
   "turnPage", "userFlip", "seekToPage", "restoreJumpOrigin"];
 for (const name of names) assert.ok(functions.has(name), `缺少 Reader.${name}`);
 const { outputText } = ts.transpileModule([
-  pending, timer, "let wantLastPageCid = null;", ...names.map((name) => functions.get(name)),
-  followEffect, pageEffect, selectionEffect,
+  pending, timer, "let wantLastPageCid = null;",
+  "let lastSpeakCid = null, lastSpeakStart = -1;",
+  ...names.map((name) => functions.get(name)),
+  followEffect, pageEffect, selectionEffect, catchUpEffect,
   "return { turnPage, userFlip, seekToPage, restoreJumpOrigin, armFollowPageCheck };",
 ].join("\n"), { compilerOptions: { target: ts.ScriptTarget.ES2022 } });
 
@@ -66,6 +66,7 @@ function scenario({ columns = 1, animated = true } = {}) {
     const [resumeTarget, setResumeTarget] = createSignal(null);
     const [jumpOrigin, setJumpOrigin] = createSignal(null);
     const [atBookEnd, setAtBookEnd] = createSignal(false);
+    const [viewOffset, setViewOffset] = createSignal(0);
     const intervals = new Map();
     let nextInterval = 0, finish;
     const dependencies = {
@@ -81,6 +82,7 @@ function scenario({ columns = 1, animated = true } = {}) {
         setInterval: (fn) => { intervals.set(++nextInterval, fn); return nextInterval; },
       },
       scrollRef: null, scrollToCharOffset: () => true,
+      viewOffset,
       resumeTarget, setResumeTarget, jumpOrigin, setJumpOrigin,
       book: () => ({ chapters }),
       dismissJumpBack: () => setJumpOrigin(null),
@@ -102,6 +104,7 @@ function scenario({ columns = 1, animated = true } = {}) {
     state = {
       ...actions, setMode, setPaged, setPageIdx, setColumns, setFocus, setStatus,
       followEnabled, pageIdx, setFollowEnabled, setSelSpan, setChapterIdx,
+      setViewOffset,
       setResumeTarget, setJumpOrigin, resumeTarget,
       select: () => { setFollowEnabled(false); setSelSpan([0, 10]); },
       clearSelection: () => setSelSpan(null),
@@ -172,30 +175,46 @@ assert.equal(samePage.followEnabled(), true, "没有跨页时取消选中也恢�
 samePage.dispose();
 
 const browsing = scenario();
-browsing.select();
-browsing.setFocus(focusAt(2));
-browsing.clearSelection();
-browsing.userFlip(1);
-browsing.finishTurn();
-assert.equal(browsing.followEnabled(), false, "翻到其它屏继续取消跟随");
+browsing.setFollowEnabled(false);
+browsing.setPageIdx(2);
 browsing.setFocus(focusAt(1));
 browsing.tick();
-assert.equal(browsing.followEnabled(), false, "朗读同章推进不能自行撤销手动取消");
+assert.equal(browsing.followEnabled(), false, "朗读尚未追到用户当前页时保持取消");
+assert.equal(browsing.pageIdx(), 2, "取消跟读后的轮询不能拉走手动位置");
+browsing.setFocus(focusAt(2));
+assert.equal(browsing.followEnabled(), true, "朗读追上用户当前页后恢复跟读");
 browsing.setFocus(focusAt(3));
-browsing.tick();
-assert.equal(browsing.pageIdx(), 1, "取消跟读后的轮询不能拉走手动位置");
+assert.equal(browsing.pageIdx(), 3, "恢复跟读后继续自动翻页");
 browsing.dispose();
 
-// 取消跟读后，朗读跨章追上用户正在阅读的章节也不能把视图拉回跟读位置。
-const crossChapterCancel = scenario();
-crossChapterCancel.setFollowEnabled(false);
-crossChapterCancel.setPageIdx(1);
-crossChapterCancel.setChapterIdx(1);
-crossChapterCancel.setFocus(focusAt(0, 1));
-crossChapterCancel.tick();
-assert.equal(crossChapterCancel.followEnabled(), false, "朗读跨章追上当前章不恢复跟读");
-assert.equal(crossChapterCancel.pageIdx(), 1, "取消跟读后跨章不能挪动视图");
-crossChapterCancel.dispose();
+// 跨章只进入用户所在章节不恢复；到达用户当前所在页才恢复跟随。
+const crossChapterCatchUp = scenario();
+crossChapterCatchUp.setFollowEnabled(false);
+crossChapterCatchUp.setPageIdx(3);
+crossChapterCatchUp.setChapterIdx(1);
+crossChapterCatchUp.setFocus(focusAt(0, 1));
+crossChapterCatchUp.tick();
+assert.equal(crossChapterCatchUp.followEnabled(), false, "仅进入用户所在章节不恢复跟读");
+assert.equal(crossChapterCatchUp.pageIdx(), 3, "朗读跨章进入同章不能挪动用户页面");
+crossChapterCatchUp.setFocus(focusAt(2, 1));
+assert.equal(crossChapterCatchUp.followEnabled(), false, "朗读未追到用户当前页前不恢复");
+crossChapterCatchUp.setFocus(focusAt(3, 1));
+assert.equal(crossChapterCatchUp.followEnabled(), true, "朗读追到用户当前页后恢复跟读");
+assert.equal(crossChapterCatchUp.pageIdx(), 3, "恢复跟读时视图保持在用户当前页");
+crossChapterCatchUp.setFocus(focusAt(4, 1));
+assert.equal(crossChapterCatchUp.pageIdx(), 4, "跨章追上后继续跟随朗读");
+crossChapterCatchUp.dispose();
+
+// 滚动模式按当前视口顶部进度判定是否追上；恢复后继续跟随。
+const scrollCatchUp = scenario();
+scrollCatchUp.setMode(false);
+scrollCatchUp.setFollowEnabled(false);
+scrollCatchUp.setViewOffset(300);
+scrollCatchUp.setFocus(focusAt(2));
+assert.equal(scrollCatchUp.followEnabled(), false, "滚动模式朗读未越过视口顶部不恢复");
+scrollCatchUp.setFocus(focusAt(3));
+assert.equal(scrollCatchUp.followEnabled(), true, "滚动模式朗读追上视口顶部进度后恢复");
+scrollCatchUp.dispose();
 
 const repaginating = scenario();
 repaginating.setFollowEnabled(false);
@@ -321,4 +340,4 @@ title.clearSelection();
 assert.equal(title.followEnabled(), false, "章节标题无正文页，不执行自动恢复");
 title.dispose();
 
-process.stdout.write("跟读恢复检查通过：选取跨屏、同步/动画翻页、单双页、进度跳页、返回原进度、重排/跨章等待与取消跟读边界\n");
+process.stdout.write("跟读恢复检查通过：选取跨屏、同步/动画翻页、单双页、进度跳页、返回原进度、重排/跨章等待、取消跟读与追上进度恢复\n");

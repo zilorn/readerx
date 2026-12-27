@@ -2489,6 +2489,34 @@ export default function ReaderPage() {
     if (ttsPlayer.status() === "stopped") setFollowEnabled(true);
   });
 
+  // 跟读追上用户当前阅读进度时恢复跟随：分页以朗读句进入当前屏判定，
+  // 滚动以朗读句越过当前视口顶部进度判定。仅进入用户所在章节不算追上，
+  // 避免用户读到后面的页面时被拉回章节开头的朗读句。
+  let lastSpeakCid: string | null = null;
+  let lastSpeakStart = -1;
+  createEffect(
+    on(
+      () => [ttsPlayer.focus()?.cid ?? null, ttsPlayer.focus()?.item.start ?? -1] as const,
+      ([cid, start]) => {
+        const previousStart = cid === lastSpeakCid ? lastSpeakStart : -1;
+        lastSpeakCid = cid;
+        lastSpeakStart = start;
+        if (followEnabled() || !ttsActive() || cid === null || start < 0) return;
+        if (cid !== chapter()?.cid) return;
+        if (isPaged()) {
+          if (selSpan() !== null) return;
+          // 与手动翻页共用挂起判定：分页未就绪时等就绪后补判。
+          armFollowPageCheck();
+          checkFollowPage();
+          return;
+        }
+        if (selSpan() !== null || resumeTarget() !== null) return;
+        if (previousStart < viewOffset() && start >= viewOffset()) setFollowEnabled(true);
+      },
+      { defer: true },
+    ),
+  );
+
   /** 批量预热整本书（HTTP 源）：逐句合成写入按书籍的磁盘缓存 */
   async function runPrewarmBook(): Promise<void> {
     if (prewarmText() !== null) return; // 已在预热
