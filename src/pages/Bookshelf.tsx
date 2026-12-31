@@ -7,14 +7,13 @@ import {
   onCleanup,
 } from "solid-js";
 import { useNavigate } from "@solidjs/router";
-import { BookCover } from "../components/BookCover";
 import { GroupManagerSheet } from "../components/GroupManager";
 import { GroupPicker } from "../components/GroupPicker";
 import { LoadingScreen } from "../components/LoadingScreen";
 import { PageHeader } from "../components/PageHeader";
 import { ImportButton } from "../components/ImportButton";
+import { ShelfGrid, type ShelfItem } from "../components/ShelfGrid";
 import {
-  CheckIcon,
   CloseIcon,
   FolderIcon,
   LibraryIcon,
@@ -30,12 +29,8 @@ import {
   removeLocalBook,
   setLocalBookGroup,
 } from "../lib/books";
-import {
-  bookSourceOf,
-  type BookMeta,
-  type BookSource,
-} from "../lib/booksTypes";
-import { hanText, withHanMeta } from "../lib/hanDisplay";
+import { bookSourceOf, type BookSource } from "../lib/booksTypes";
+import { withHanMeta } from "../lib/hanDisplay";
 import {
   groupDisplayName,
   groupList,
@@ -43,7 +38,6 @@ import {
   isHiddenGroupId,
 } from "../lib/groups";
 import { t } from "../lib/i18n";
-import { metaCardStatus } from "../lib/progress";
 import {
   lastShelfFilterKey,
   removeShelfEntry,
@@ -51,14 +45,7 @@ import {
   setShelfSelecting,
   shelfOrder,
   shelfSourceFilterEnabled,
-  type ShelfEntry,
 } from "../lib/store";
-import { createBookTitle } from "../lib/translation/title";
-
-interface ShelfItem {
-  entry: ShelfEntry;
-  book: BookMeta;
-}
 
 /**
  * 书架筛选（互斥单选，不可叠加）：
@@ -97,158 +84,6 @@ function restoreShelfFilter(key: string): ShelfFilter {
     }
   }
   return { kind: "all" };
-}
-
-/**
- * 按“正文文本位置”计算进度（基于书库元数据的章节字符数，不物化整书）：
- * 已读章节累计字符 + 当前章节内偏移 → 整书百分比。
- */
-function cardProgress(entry: ShelfEntry, book: BookMeta): {
-  hasRead: boolean;
-  finished: boolean;
-  percent: number;
-} {
-  return metaCardStatus(book, entry);
-}
-
-/** 单本书卡片：支持单击打开、长按进入多选、选中状态下点击切换选中 */
-function BookCard(props: {
-  item: ShelfItem;
-  selectMode: boolean;
-  selected: boolean;
-  onOpen: (id: string) => void;
-  onLongPress: (id: string) => void;
-  onToggle: (id: string) => void;
-}) {
-  const { entry, book } = props.item;
-  const { hasRead, finished, percent } = cardProgress(entry, book);
-  const translatedTitle = createBookTitle(() => bookMetaById(book.id) ?? book);
-  const title = () => hanText(translatedTitle());
-
-  let longPressTimer: number | undefined;
-  let longPressFired = false;
-  let downX = 0;
-  let downY = 0;
-
-  function onPointerDown(e: PointerEvent) {
-    longPressFired = false;
-    downX = e.clientX;
-    downY = e.clientY;
-    window.clearTimeout(longPressTimer);
-    longPressTimer = window.setTimeout(() => {
-      if (!props.selectMode) props.onLongPress(book.id);
-    }, 480);
-  }
-
-  function onPointerMove(e: PointerEvent) {
-    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 12) {
-      window.clearTimeout(longPressTimer);
-    }
-  }
-
-  function cancelLongPress() {
-    window.clearTimeout(longPressTimer);
-  }
-
-  function onClick() {
-    if (longPressFired) return;
-    if (props.selectMode) props.onToggle(book.id);
-    else props.onOpen(book.id);
-  }
-
-  function onKeyDown(e: KeyboardEvent) {
-    if (e.key !== "Enter" && e.key !== " ") return;
-    e.preventDefault();
-    if (props.selectMode) props.onToggle(book.id);
-    else props.onOpen(book.id);
-  }
-
-  return (
-    <div
-      class="flex w-full select-none flex-col items-start gap-[5px] text-left touch-manipulation"
-      role="button"
-      tabindex={0}
-      aria-label={
-        props.selectMode
-          ? props.selected
-            ? t("shelf.deselectBookAria", { title: title() })
-            : t("shelf.selectBookAria", { title: title() })
-          : t("shelf.openAria", { title: title() })
-      }
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={cancelLongPress}
-      onPointerCancel={cancelLongPress}
-      onPointerLeave={cancelLongPress}
-      onContextMenu={(e) => e.preventDefault()}
-      onClick={onClick}
-      onKeyDown={onKeyDown}
-    >
-      <div class="relative w-full rounded-[10px]">
-        <BookCover bookId={book.id} variant="grid" />
-        <Show when={props.selectMode && props.selected}>
-          <span class="absolute right-[5px] top-[5px] z-[2] grid h-[26px] w-[26px] animate-pop-in place-items-center rounded-full bg-accent text-on-accent shadow-md">
-            <CheckIcon size={15} />
-          </span>
-          <span class="pointer-events-none absolute inset-0 rounded-[10px] ring-2 ring-accent" />
-        </Show>
-      </div>
-      <span class="max-w-full truncate text-[13.5px] font-semibold">
-        {title()}
-      </span>
-      <Show when={hasRead}>
-        <span
-          class={`text-[11px] font-medium ${
-            finished ? "text-success" : "text-accent"
-          }`}
-        >
-          {finished
-            ? t("shelf.progress.finished")
-            : t("shelf.progress.percent", { percent })}
-        </span>
-        <span class="h-[3px] w-full overflow-hidden rounded-[2px] bg-surface-2" aria-hidden="true">
-          <i
-            class="block h-full rounded-[2px] bg-accent transition-[width] duration-200"
-            style={{ width: `${finished ? 100 : percent}%` }}
-          />
-        </span>
-      </Show>
-    </div>
-  );
-}
-
-interface ShelfGridProps {
-  items: ShelfItem[];
-  selectMode: boolean;
-  selectedIds: string[];
-  onOpen: (id: string) => void;
-  onLongPress: (id: string) => void;
-  onToggle: (id: string) => void;
-}
-
-/**
- * 书架网格：封面固定宽度 96px（改宽度就改这里的 `auto-fill` 轨道值），
- * **每行放几本由容器宽度决定**（`auto-fill` 按 96px 轨道尽量铺满一行），不再写死三列；
- * 轨道整体居中（`justify-center`），余量均分到两侧，窄窗口到宽窗口都是同一套规则：
- * 封面尺寸不变，只是每行本数增减。
- */
-function ShelfGrid(props: ShelfGridProps) {
-  return (
-    <div class="grid grid-cols-[repeat(auto-fill,96px)] justify-center gap-x-3.5 gap-y-[22px] py-[2px] pb-1.5">
-      <For each={props.items}>
-        {(item) => (
-          <BookCard
-            item={item}
-            selectMode={props.selectMode}
-            selected={props.selectedIds.includes(item.book.id)}
-            onOpen={props.onOpen}
-            onLongPress={props.onLongPress}
-            onToggle={props.onToggle}
-          />
-        )}
-      </For>
-    </div>
-  );
 }
 
 function GroupChip(props: {
@@ -559,6 +394,14 @@ export default function BookshelfPage() {
     );
   }
 
+  /** 滑动连选：只负责把经过的书设为选中，已在选中的保持不变 */
+  function setBookSelected(id: string, selected: boolean) {
+    setSelectedIds((prev) => {
+      if (prev.includes(id) === selected) return prev;
+      return selected ? [...prev, id] : prev.filter((item) => item !== id);
+    });
+  }
+
   /** 当前筛选下是否所有可见书都已选中（决定「全选」按钮文案） */
   function allVisibleSelected(): boolean {
     const items = visibleItems();
@@ -580,7 +423,8 @@ export default function BookshelfPage() {
     });
   }
 
-  function onLongPress(id: string) {
+  /** 普通模式下长按（或鼠标拖动）进入多选，并选中按下的那本 */
+  function beginSelect(id: string) {
     if (!selecting()) {
       setSelecting(true);
       setShelfSelecting(true);
@@ -767,34 +611,28 @@ export default function BookshelfPage() {
               <p class="mx-0.5 mt-2.5 text-xs text-text-3">
                 {t("shelf.select.hint")}
               </p>
-              <div class="mt-1">
-                <ShelfGrid
-                  items={visibleItems()}
-                  selectMode
-                  selectedIds={selectedIds()}
-                  onOpen={openBook}
-                  onLongPress={onLongPress}
-                  onToggle={toggleSelect}
-                />
-              </div>
             </Show>
-            <Show when={!selecting()}>
+            <div class={selecting() ? "mt-1" : undefined}>
               <ShelfGrid
                 items={visibleItems()}
-                selectMode={false}
-                selectedIds={[]}
+                selectMode={selecting()}
+                selectedIds={selectedIds()}
                 onOpen={openBook}
-                onLongPress={onLongPress}
+                onBeginSelect={beginSelect}
                 onToggle={toggleSelect}
+                onSetSelected={setBookSelected}
               />
-            </Show>
+            </div>
           </Show>
         </Show>
       </div>
 
       {/* 多选底部操作条：固定贴住屏幕最底部（期间底部 Tab 由 AppShell 临时隐藏） */}
       <Show when={selecting()}>
-        <div class="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-[var(--app-column)] animate-sheet-up border-t border-border bg-surface px-[18px] pb-[calc(10px+env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_28px_rgb(0_0_0/0.14)]">
+        <div
+          data-shelf-selection-bar
+          class="fixed inset-x-0 bottom-0 z-30 mx-auto w-full max-w-[var(--app-column)] animate-sheet-up border-t border-border bg-surface px-[18px] pb-[calc(10px+env(safe-area-inset-bottom))] pt-3 shadow-[0_-8px_28px_rgb(0_0_0/0.14)]"
+        >
           <Show when={selectedCount() > 0}>
             <div class="flex items-center gap-2.5">
               <button

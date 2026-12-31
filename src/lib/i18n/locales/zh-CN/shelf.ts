@@ -19,7 +19,8 @@ export const shelf = {
   "shelf.select.allAria": "全选当前可见书籍",
   "shelf.select.noneAria": "取消全选当前可见书籍",
   "shelf.select.exitAria": "取消选择",
-  "shelf.select.hint": "长按书籍进入多选；点击已选书籍可取消，底部可移动到分组或删除",
+  "shelf.select.hint":
+    "长按书籍进入多选；按住滑动可连选，点击切换选中，底部可移动到分组或删除",
   "shelf.select.moveToGroup": "移动到分组",
   "shelf.select.confirmDelete": "确认删除",
 

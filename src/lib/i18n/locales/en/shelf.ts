@@ -24,7 +24,7 @@ export const shelf = {
   "shelf.select.noneAria": "Deselect all visible books",
   "shelf.select.exitAria": "Cancel selection",
   "shelf.select.hint":
-    "Long-press a book to select it; tap a selected book to deselect, then move the selection to a group or delete it below",
+    "Long-press a book to start selecting; hold and drag across books to select more; tap to toggle, then move to a group or delete below",
   "shelf.select.moveToGroup": "Move to group",
   "shelf.select.confirmDelete": "Confirm delete",
 
