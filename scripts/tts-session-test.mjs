@@ -379,4 +379,38 @@ assert.equal(shelfUpdates.at(-1).chapterCid, "C-1");
 assert.equal(shelfUpdates.at(-1).charOffset, 0);
 player.stop();
 
-process.stdout.write("TTS 会话生命周期回归通过：启动构造、暂停重开、换书起播与阅读记录写回\n");
+// 7. 取消跟读后，朗读跨章进入用户所在章节时，会话层不切视图、不自动恢复跟读
+//    （是否追上用户进度由阅读页按当前屏 / 视口判定）。
+session.claimTtsBook("C");
+let viewChapter = 0;
+const navigations = [];
+session.attachTtsReader({
+  bookId: "C",
+  chapterIndex: () => viewChapter,
+  navigateChapter: (index) => {
+    navigations.push(index);
+    viewChapter = index;
+  },
+  readingOffset: () => null,
+  pageOffsets: async () => [],
+});
+session.confirmTtsReaderView();
+player.start();
+await settle(() => player.status() === "playing" && player.focus()?.chapterIndex === 0, "C 起播");
+// 用户手动读到下一章，取消跟读；朗读还在上一章继续。
+viewChapter = 1;
+session.setTtsFollowEnabled(false);
+player.noteViewChapter(true);
+player.next();
+await settle(() => player.focus()?.item.start === 5, "C 推进到第二句");
+player.next();
+await settle(() => player.focus()?.item.start === 10, "C 推进到第三句");
+player.next();
+await settle(() => player.focus()?.chapterIndex === 1, "C 朗读追上阅读视图所在章");
+assert.equal(viewChapter, 1, "朗读进入用户所在章不挪动阅读视图");
+assert.deepEqual(navigations, [], "取消跟读后跨章不调用阅读页跳章");
+assert.equal(session.ttsFollowEnabled(), false, "仅进入用户所在章不由会话层恢复跟读");
+player.stop();
+session.detachTtsReader("C");
+
+process.stdout.write("TTS 会话生命周期回归通过：启动构造、暂停重开、换书起播、取消跟读跨章与阅读记录写回\n");
