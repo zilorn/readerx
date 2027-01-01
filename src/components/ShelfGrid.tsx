@@ -1,4 +1,4 @@
-import { For, Show, onCleanup } from "solid-js";
+import { For, Show, onCleanup, onMount } from "solid-js";
 import { BookCover } from "./BookCover";
 import { CheckIcon } from "./icons";
 import { bookMetaById } from "../lib/books";
@@ -106,7 +106,7 @@ interface ShelfGridProps {
 
 /** 长按进入多选（普通模式） */
 const LONG_PRESS_MS = 480;
-/** 多选模式下按住多久后开始滑动连选；短划仍用于滚动 */
+/** 多选模式下按住多久后开始上下滑动连选；纵向短划仍用于滚动，横向滑动直接连选 */
 const DRAG_HOLD_MS = 300;
 /** 位移超过该值才算滑动连选，避免点按误触 */
 const DRAG_START_DISTANCE = 8;
@@ -139,7 +139,6 @@ interface ShelfDragGesture {
   /** 本次拖动已触及的卡片：来回经过不重复处理 */
   touched: Set<string>;
   longPressTimer?: number;
-  touchMoveBound: boolean;
   scrollRaf: number;
 }
 
@@ -205,10 +204,6 @@ export function ShelfGrid(props: ShelfGridProps) {
   function arm(g: ShelfDragGesture) {
     if (g.armed) return;
     g.armed = true;
-    if (g.pointerType === "mouse") return;
-    // 按住后接管触摸：否则浏览器会先把这次滑动当成页面滚动并取消指针事件
-    window.addEventListener("touchmove", onWindowTouchMove, { passive: false });
-    g.touchMoveBound = true;
   }
 
   function enterSelection(g: ShelfDragGesture) {
@@ -300,15 +295,19 @@ export function ShelfGrid(props: ShelfGridProps) {
     window.removeEventListener("pointerup", onWindowPointerUp);
     window.removeEventListener("pointercancel", onWindowPointerCancel);
     window.removeEventListener("blur", onWindowBlur);
-    if (g.touchMoveBound) window.removeEventListener("touchmove", onWindowTouchMove);
     if (g.scrollRaf) {
       window.cancelAnimationFrame(g.scrollRaf);
       g.scrollRaf = 0;
     }
   }
 
-  function onWindowTouchMove(e: TouchEvent) {
-    if (!gesture?.armed) return;
+  /**
+   * 触摸滑动接管：必须在 touchstart 之前就以非被动监听挂在网格上。
+   * 等到按住计时器触发再注册时，浏览器已经把这次滑动判给原生滚动并派发 pointercancel。
+   */
+  function onRootTouchMove(e: TouchEvent) {
+    const g = gesture;
+    if (!g || (!g.armed && !g.dragging)) return;
     if (e.cancelable) e.preventDefault();
   }
 
@@ -325,11 +324,18 @@ export function ShelfGrid(props: ShelfGridProps) {
     g.lastX = e.clientX;
     g.lastY = e.clientY;
     const distance = Math.hypot(e.clientX - g.startX, e.clientY - g.startY);
-    if (!g.armed) {
-      if (distance > PRESS_CANCEL_DISTANCE) finishGesture();
-      return;
-    }
     if (!g.dragging) {
+      if (!g.armed) {
+        if (distance <= PRESS_CANCEL_DISTANCE) return;
+        // 多选模式下横向滑动不会滚动纵向列表：立即转成连选，不用先按住等待。
+        // 纵向滑动仍交给页面滚动，连选需先按住或先横向带出拖选。
+        if (isHorizontalMove(g, e)) {
+          beginDrag(g, e.clientX, e.clientY);
+          return;
+        }
+        finishGesture();
+        return;
+      }
       if (distance < DRAG_START_DISTANCE) return;
       beginDrag(g, e.clientX, e.clientY);
     } else {
@@ -350,6 +356,14 @@ export function ShelfGrid(props: ShelfGridProps) {
 
   function onWindowBlur() {
     finishGesture();
+  }
+
+  /** 多选模式下已按下、且位移以横向为主 */
+  function isHorizontalMove(g: ShelfDragGesture, e: PointerEvent): boolean {
+    return (
+      g.enteredSelection &&
+      Math.abs(e.clientX - g.startX) > Math.abs(e.clientY - g.startY)
+    );
   }
 
   function onPointerDown(e: PointerEvent) {
@@ -376,7 +390,6 @@ export function ShelfGrid(props: ShelfGridProps) {
       shiftX: 0,
       shiftY: 0,
       touched: new Set(),
-      touchMoveBound: false,
       scrollRaf: 0,
     };
     gesture = g;
@@ -419,7 +432,14 @@ export function ShelfGrid(props: ShelfGridProps) {
     if (id) activate(id);
   }
 
-  onCleanup(finishGesture);
+  onMount(() => {
+    rootEl?.addEventListener("touchmove", onRootTouchMove, { passive: false });
+  });
+
+  onCleanup(() => {
+    rootEl?.removeEventListener("touchmove", onRootTouchMove);
+    finishGesture();
+  });
 
   return (
     <div
